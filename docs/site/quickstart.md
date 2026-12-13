@@ -18,4 +18,6 @@ zrun status                # agents, claims, state, notes
 zrun note "use pnpm, not npm"
 ```
 
+Codex has no hooks, so zrun reads its pane ("esc to interrupt" means busy) and its workspace: a Codex turn starts when it turns busy and ends after a few quiet seconds, and the files it changed in between go through the same tests and review as a Claude turn. It cannot block a Codex edit or run the per-turn checks.
+
 Add a second builder with `zrun spawn builder claude`; it gets its own workspace. Press `l` on the board to land a workspace, or let it land automatically.

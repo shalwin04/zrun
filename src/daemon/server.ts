@@ -1365,6 +1365,54 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
       notified.set(pid, now); // first pass only primes, so a daemon restart does not replay old items
     }
   };
+  // ---- agents without hooks (Codex): their turns are inferred from the pane and the files ------------------
+  // Codex has no edit/turn hooks, so zrun watches its pane ("esc to interrupt" = busy) and its workspace.
+  // A turn starts when it turns busy and ends after it has been quiet for a few seconds; the files that
+  // changed in between are recorded as its edits, then the usual checks > tests > review run.
+  const hookless = new Map<string, { open: boolean; quiet: number; lastSig: string; changedAt: number }>();
+  const isHookless = (s: Session) => /^codex/i.test(s.agent) && !isHelper(s);
+  function observeHookless(): void {
+    for (const s of co.sessions.values()) {
+      if (!isHookless(s)) continue;
+      const o = hookless.get(s.id) ?? hookless.set(s.id, { open: false, quiet: 0, lastSig: '', changedAt: 0 }).get(s.id)!;
+      let text: string | null = null;
+      if (s.pane) {
+        try { text = engineFor(s.pane.socket).capture(s.pane.id, 40); } catch { text = null; }
+      }
+      let busy: boolean;
+      if (text !== null) busy = /esc to interrupt/i.test(text.split('\n').slice(-15).join('\n')) || !!s.waiting;
+      else {
+        const sig = snapshotTree(s.root) ?? '';
+        if (sig !== o.lastSig) { if (o.lastSig) o.changedAt = Date.now(); o.lastSig = sig; }
+        busy = Date.now() - o.changedAt < 20_000;
+      }
+      const sync = () => {
+        if (!s.turnTree) return;
+        const tree = snapshotTree(s.root);
+        if (!tree) return;
+        const r = spawnSync('git', ['-C', s.root, 'diff', '--name-only', s.turnTree, tree], { encoding: 'utf8' });
+        for (const rel of r.stdout.split('\n').filter(Boolean)) {
+          if (!(s.touched ?? []).includes(rel)) sessionMethods.record_edit!(s, { path: path.join(s.root, rel) });
+        }
+      };
+      if (busy) {
+        o.quiet = 0;
+        if (!o.open) {
+          o.open = true;
+          // the task is the last thing typed at the prompt that was not a zrun note
+          const asked = (text ?? '').split('\n').map((l) => /^\s*›\s+(.+)$/.exec(l)?.[1]?.trim()).filter((l): l is string => !!l && !/^zrun:|^Ask Codex/i.test(l)).pop();
+          sessionMethods.prompt_context!(s, { prompt: asked ?? 'work in Codex' });
+        } else sync();
+      } else if (o.open) {
+        if (++o.quiet >= 3) {
+          sync();
+          o.open = false;
+          o.quiet = 0;
+          sessionMethods.turn_end!(s, {});
+        }
+      } else if (s.phase !== 'idle') s.phase = 'idle';
+    }
+  }
   const sweeper = setInterval(() => {
     co.sweep();
     pruneWatchers();
@@ -1373,6 +1421,7 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
   const monitorTimer = setInterval(() => {
     try {
       monitor.tick([...co.sessions.values()], (pid) => co.activeClaims(pid));
+      observeHookless();
       notifyTick();
       if (Date.now() - lastIntegrate > 5000) { lastIntegrate = Date.now(); integrateTick(); }
     } catch {
