@@ -1,0 +1,79 @@
+[
+ {
+  "section": "Start",
+  "items": [
+   {
+    "slug": "introduction",
+    "title": "Introduction"
+   },
+   {
+    "slug": "install",
+    "title": "Install"
+   },
+   {
+    "slug": "quickstart",
+    "title": "Quickstart"
+   },
+   {
+    "slug": "how-it-works",
+    "title": "How it works"
+   }
+  ]
+ },
+ {
+  "section": "Concepts",
+  "items": [
+   {
+    "slug": "concepts",
+    "title": "Concepts"
+   }
+  ]
+ },
+ {
+  "section": "Guides",
+  "items": [
+   {
+    "slug": "workspaces",
+    "title": "Workspaces and landing"
+   },
+   {
+    "slug": "review",
+    "title": "Review, tests and autonomy"
+   },
+   {
+    "slug": "harness",
+    "title": "Harness policy"
+   }
+  ]
+ },
+ {
+  "section": "Reference",
+  "items": [
+   {
+    "slug": "cli",
+    "title": "CLI"
+   },
+   {
+    "slug": "configuration",
+    "title": "Configuration"
+   },
+   {
+    "slug": "environment",
+    "title": "Environment variables"
+   }
+  ]
+ },
+ {
+  "section": "Operations",
+  "items": [
+   {
+    "slug": "sandbox",
+    "title": "Sandbox and containers"
+   },
+   {
+    "slug": "privacy",
+    "title": "Privacy and security"
+   }
+  ]
+ }
+]
