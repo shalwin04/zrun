@@ -1,0 +1,117 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Note, StateVersion, WorkingState } from '../core/types.js';
+
+/**
+ * Durable project data (notes, brief, working-state history).
+ * Claims and presence are ephemeral and live in the coordinator.
+ * A hosted implementation (ZeroLock gateway shards) can replace this interface later.
+ */
+export interface Store {
+  addNote(projectId: string, note: Note): void;
+  notes(projectId: string, limit: number): Note[];
+  putState(projectId: string, by: string, state: WorkingState): StateVersion;
+  getState(projectId: string): StateVersion | null;
+  stateHistory(projectId: string, limit: number): StateVersion[];
+  getBrief(projectId: string): string;
+  setBrief(projectId: string, brief: string): void;
+}
+
+interface ProjectData {
+  brief: string;
+  notes: Note[];
+  states: StateVersion[];
+}
+
+const MAX_NOTES = 500;
+const MAX_STATES = 50;
+
+export class MemoryStore implements Store {
+  protected projects = new Map<string, ProjectData>();
+
+  protected project(id: string): ProjectData {
+    let p = this.projects.get(id);
+    if (!p) {
+      p = { brief: '', notes: [], states: [] };
+      this.projects.set(id, p);
+    }
+    return p;
+  }
+
+  protected changed(): void {}
+
+  addNote(projectId: string, note: Note): void {
+    const p = this.project(projectId);
+    p.notes.push(note);
+    if (p.notes.length > MAX_NOTES) p.notes.splice(0, p.notes.length - MAX_NOTES);
+    this.changed();
+  }
+
+  notes(projectId: string, limit: number): Note[] {
+    return this.project(projectId).notes.slice(-limit);
+  }
+
+  putState(projectId: string, by: string, state: WorkingState): StateVersion {
+    const p = this.project(projectId);
+    const last = p.states.at(-1);
+    const v: StateVersion = { version: (last?.version ?? 0) + 1, at: Date.now(), by, state };
+    p.states.push(v);
+    if (p.states.length > MAX_STATES) p.states.splice(0, p.states.length - MAX_STATES);
+    this.changed();
+    return v;
+  }
+
+  getState(projectId: string): StateVersion | null {
+    return this.project(projectId).states.at(-1) ?? null;
+  }
+
+  stateHistory(projectId: string, limit: number): StateVersion[] {
+    return this.project(projectId).states.slice(-limit);
+  }
+
+  getBrief(projectId: string): string {
+    return this.project(projectId).brief;
+  }
+
+  setBrief(projectId: string, brief: string): void {
+    this.project(projectId).brief = brief;
+    this.changed();
+  }
+}
+
+/** JSON file store: one process (the daemon) owns it, writes are atomic (temp file + rename). */
+export class FileStore extends MemoryStore {
+  private timer: NodeJS.Timeout | null = null;
+
+  constructor(private file: string) {
+    super();
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, ProjectData>;
+      for (const [id, data] of Object.entries(raw)) this.projects.set(id, data);
+    } catch {
+      /* first run or unreadable file: start empty */
+    }
+  }
+
+  protected override changed(): void {
+    if (this.timer) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.flush();
+    }, 100);
+    this.timer.unref();
+  }
+
+  flush(): void {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    const out: Record<string, ProjectData> = {};
+    for (const [id, data] of this.projects) out[id] = data;
+    fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
+    const tmp = `${this.file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(out), { mode: 0o600 });
+    fs.renameSync(tmp, this.file);
+  }
+}
