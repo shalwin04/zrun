@@ -9,6 +9,7 @@ import { renderPacket, turnHash } from '../review/packet.js';
 import { checkBudget, checkCommand, checkPath, loadHarness, matchesAny, renderContract } from '../harness/policy.js';
 import { createCheckpoint } from '../harness/checkpoint.js';
 import { assessRisk } from '../harness/risk.js';
+import { testsFailBefore } from '../harness/mutation.js';
 import { logEvent } from '../runlog/log.js';
 import { renderTesterPacket, renderTestFailures } from '../tester/packet.js';
 import { computeAttention } from '../board/attention.js';
@@ -372,7 +373,8 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
     }
     const bb = builder.workspace ? behindBase(builder.mainRoot ?? root, builder.workspace) : { behind: 0, files: [] as string[], base: undefined };
     const ctxNote = bb.behind ? `Note: this builder works in its own workspace, and ${bb.base} has ${bb.behind} newer commit(s) it does not contain yet (they changed: ${bb.files.slice(0, 8).join(', ')}). Judge only the diff below. Differences from other builders' landed work are not this change's fault; do not flag them.` : '';
-    if (!sendToHelper(reviewer, renderPacket(builder.lastTurn, round, builder.testState === 'pass' ? (builder.testFiles ?? []) : [], ctxNote, builder.root))) return { started: false, reason: 'could not reach the reviewer pane' };
+    const weakNote = builder.testsWeak ? 'Mutation check: the tester\'s new tests also pass on the code from before this change, so they may not exercise it. Judge whether the change is really covered.' : '';
+    if (!sendToHelper(reviewer, renderPacket(builder.lastTurn, round, builder.testState === 'pass' ? (builder.testFiles ?? []) : [], [ctxNote, weakNote].filter(Boolean).join('\n'), builder.root))) return { started: false, reason: 'could not reach the reviewer pane' };
     builder.reviewRound = round;
     reviewer.reviewing = { builderId: builder.id, turnAt: builder.lastTurn.at, round, diffHash: turnHash(builder.lastTurn), startedAt: Date.now() };
     reviewTimes.set(projectId, [...(reviewTimes.get(projectId) ?? []), Date.now()].slice(-200));
@@ -772,10 +774,26 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
         builder.lastSig = { ...builder.lastSig, tests: undefined };
         addNote(s.projectId, { at: Date.now(), author: sessionLabel(s), text: `tests passed${files.length ? ` (${files.join(', ')})` : ''}. ${summary}`.trim(), to: sessionLabel(builder) });
         emit(s.projectId, sessionLabel(s), `${sessionLabel(s)} tested ${sessionLabel(builder)}'s change: passed.`);
-        if (cfgFor(s.root).review.mode === 'turn') {
-          const r = startReview(s.projectId, s.root, false, builder);
-          if (!r.started && !r.spawning && !r.queued) emit(s.projectId, 'zrun', `Review not sent: ${r.reason}.`);
-        }
+        const goReview = () => {
+          if (cfgFor(s.root).review.mode === 'turn') {
+            const r = startReview(s.projectId, s.root, false, builder);
+            if (!r.started && !r.spawning && !r.queued) emit(s.projectId, 'zrun', `Review not sent: ${r.reason}.`);
+          }
+        };
+        // do the new tests depend on the change? run them against the code from before it (async: the daemon never blocks on a test run)
+        const pol = loadHarness(builder.mainRoot ?? builder.root);
+        const cmd = pol.testCommand ?? pol.checks.find((c) => /test/i.test(c.name))?.run;
+        builder.testsWeak = false;
+        if (verdict === 'pass' && cmd && builder.turnTree && files.length) {
+          testsFailBefore({ root: builder.root, main: builder.mainRoot ?? builder.root, tree: builder.turnTree, testFiles: files, command: cmd }).then((r) => {
+            if (r.ran && !r.failedBefore) {
+              builder.testsWeak = true;
+              logEvent(s.projectId, { kind: 'weak_tests', builder: sessionLabel(builder) });
+              emit(s.projectId, 'zrun', `${sessionLabel(builder)}'s new tests also pass without the change: they may not test it. The reviewer is told.`);
+            }
+            goReview();
+          }).catch(goReview);
+        } else goReview();
       } else {
         builder.testState = 'fail';
         stuckCheck(builder, 'tests', failures.map((f) => f.test).sort().join('|'), round, cfg.maxRounds);

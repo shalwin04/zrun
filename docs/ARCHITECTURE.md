@@ -450,3 +450,8 @@ Agents started in a workspace get `ZRUN_WORKSPACE` (name), `ZRUN_WORKSPACE_INDEX
 
 ### Token and cost accounting
 Claude Code passes `transcript_path` (verified on the real binary) in every hook payload. The prompt hook records where the turn starts in that file; at turn end zrun reads the assistant messages appended since (each message once; streamed duplicates collapse by message id) and logs a `usage` run-log event: model, calls, input, cache write, cache read, output, **prefix** (what the first call sent: system prompt, tool definitions, earlier context) and an estimated USD. Reviewer and tester turns are attributed to the builder they worked on. Receipts carry the builder's tokens and the helpers' tokens; `zrun report` shows tokens by role and the "zrun tax" (reviewer + tester tokens and dollars relative to the builders'). Prices are list-price estimates by model family; override or add models in `<data dir>/prices.json` (`{"model-substring": [inputPerMTok, outputPerMTok]}`). Codex later, from its rollout files. Debug: `ZRUN_HOOK_DUMP=<file>` appends every hook payload.
+
+
+## Store contract
+
+Durable coordination data is three primitives behind small interfaces: an append-only log (notes), a versioned value with an optimistic check (working state; `putState` takes an expected version and throws `StaleStateError`), and leases (`src/storage/lease.ts`). `test/helpers/store-conformance.ts` is the conformance suite every implementation must pass. The local file store is the default; a remote store would be another implementation of the same contract.

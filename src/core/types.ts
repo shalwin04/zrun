@@ -49,6 +49,7 @@ export interface Session {
   conflictTries?: number;
   intentFiles?: string[];
   served?: number;
+  testsWeak?: boolean;
   spentUsd?: number;
   spentTokens?: number;
   lastSig?: { tests?: string; review?: string };

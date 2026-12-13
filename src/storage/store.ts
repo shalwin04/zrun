@@ -2,15 +2,23 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Note, StateVersion, WorkingState } from '../core/types.js';
 
+/** A state write named the version it was based on, and someone else wrote in between. */
+export class StaleStateError extends Error {
+  constructor(public expected: number, public actual: number) {
+    super(`working state is at version ${actual}, not ${expected}`);
+  }
+}
+
 /**
- * Durable project data (notes, brief, working-state history).
- * Claims and presence are ephemeral and live in the coordinator.
- * A hosted implementation (ZeroLock gateway shards) can replace this interface later.
+ * The durable half of coordination, as three primitives: an append-only log (notes), a versioned value written with an optimistic
+ * check (working state), and a small brief. The third primitive, leases (claims), is in lease.ts. Anything that passes the
+ * conformance suite in test/helpers/store-conformance.ts can back the daemon: the local file store today, a remote one later.
  */
 export interface Store {
   addNote(projectId: string, note: Note): void;
   notes(projectId: string, limit: number): Note[];
-  putState(projectId: string, by: string, state: WorkingState): StateVersion;
+  /** Write the next version. With `expectedVersion`, fails with StaleStateError unless that is still the latest (0 = none yet). */
+  putState(projectId: string, by: string, state: WorkingState, expectedVersion?: number): StateVersion;
   getState(projectId: string): StateVersion | null;
   stateHistory(projectId: string, limit: number): StateVersion[];
   getBrief(projectId: string): string;
@@ -51,9 +59,10 @@ export class MemoryStore implements Store {
     return this.project(projectId).notes.slice(-limit);
   }
 
-  putState(projectId: string, by: string, state: WorkingState): StateVersion {
+  putState(projectId: string, by: string, state: WorkingState, expectedVersion?: number): StateVersion {
     const p = this.project(projectId);
     const last = p.states.at(-1);
+    if (expectedVersion !== undefined && expectedVersion !== (last?.version ?? 0)) throw new StaleStateError(expectedVersion, last?.version ?? 0);
     const v: StateVersion = { version: (last?.version ?? 0) + 1, at: Date.now(), by, state };
     p.states.push(v);
     if (p.states.length > MAX_STATES) p.states.splice(0, p.states.length - MAX_STATES);

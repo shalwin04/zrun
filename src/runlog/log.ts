@@ -16,6 +16,7 @@ export type RunEvent =
   | { t: number; kind: 'block'; label: string; what: 'edit' | 'command' | 'budget' | 'claim' | 'commit'; reason: string }
   | { t: number; kind: 'stuck'; builder: string; stage: 'tests' | 'review'; round: number }
   | { t: number; kind: 'stage'; builder: string; stage: 'tests' | 'review'; ms: number }
+  | { t: number; kind: 'weak_tests'; builder: string }
   | { t: number; kind: 'slow'; method: string; ms: number }
   | { t: number; kind: 'tests'; builder: string; verdict: 'pass' | 'fail' | 'skip'; round: number; files: number; failures: number }
   | { t: number; kind: 'checkpoint'; label: string; id: string }

@@ -41,6 +41,8 @@ export interface HarnessPolicy {
   /** Spend cap per builder session, helpers' work on its changes included (estimates from the transcripts). */
   maxUsd?: number;
   maxTokens?: number;
+  /** Command that runs the tests (used to check the tester's new tests fail without the change). Defaults to the check named like "test". */
+  testCommand?: string;
   task?: TaskContract;
 }
 
@@ -87,6 +89,7 @@ export function sanitizePolicy(raw: any): HarnessPolicy {
   p.maxMinutes = posInt(raw.maxMinutes);
   p.maxUsd = typeof raw.maxUsd === 'number' && raw.maxUsd > 0 ? raw.maxUsd : undefined;
   p.maxTokens = posInt(raw.maxTokens);
+  p.testCommand = typeof raw.testCommand === 'string' && raw.testCommand.trim() ? raw.testCommand.trim() : undefined;
   return p;
 }
 
