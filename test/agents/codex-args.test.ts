@@ -9,7 +9,7 @@ test("codex: hooks are handed over per launch, covering prompt, stop, edits (app
   for (const ev of ["UserPromptSubmit", "SessionStart", "Stop", "PermissionRequest", "PreToolUse", "PostToolUse"]) assert.match(flat, new RegExp(`hooks\\.${ev}=\\[`));
   assert.match(flat, /"matcher" = "apply_patch\|Edit\|Write"/);
   assert.match(flat, /"matcher" = "\^mcp__zrun__"/);
-  assert.match(flat, /"command" = "\\"\/usr\/bin\/node\\" \\"\/x\/cli\.js\\" hook stop", "name" = "zrun checking the turn", "statusMessage" = "zrun: checking the turn", "timeout" = 900/);
+  assert.match(flat, /"command" = "\\"\/usr\/bin\/node\\" \\"\/x\/cli\.js\\" hook stop", "statusMessage" = "zrun: checking the turn", "timeout" = 900/);
   assert.ok(a.every((x, i) => (i % 2 === 0 ? x === "-c" : x.startsWith("hooks."))));
 });
 
