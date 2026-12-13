@@ -191,8 +191,11 @@ export function integrate(main: string, name: string, opts: { commit?: boolean; 
   if (opts.auto) {
     // simple enough to land unattended? otherwise it is verified but left for a human
     const stat = tryGit(main, ['diff', '--numstat', `${base}...${ws.branch}`]).out.split('\n').filter(Boolean).map((l) => l.split('\t'));
-    const lines = stat.reduce((n, r) => n + (Number(r[0]) || 0) + (Number(r[1]) || 0), 0);
-    if (stat.length > opts.auto.maxFiles) res.needsHuman.push(`touches ${stat.length} files (limit ${opts.auto.maxFiles})`);
+    // tests the tester wrote are checked by running them, so they do not count toward "too big to land unattended"
+    const isTest = (f: string) => /(^|\/)(tests?|__tests__|spec)\/|\.(test|spec)\.[cm]?[jt]sx?$|(^|\/)test_[^/]*\.py$|_test\.(py|go)$/.test(f);
+    const counted = stat.filter((r) => !isTest(r[2] ?? ''));
+    const lines = counted.reduce((n, r) => n + (Number(r[0]) || 0) + (Number(r[1]) || 0), 0);
+    if (counted.length > opts.auto.maxFiles) res.needsHuman.push(`touches ${counted.length} files (limit ${opts.auto.maxFiles})`);
     if (lines > opts.auto.maxLines) res.needsHuman.push(`changes ${lines} lines (limit ${opts.auto.maxLines})`);
     // both sides in one file is fine when they changed different functions and the merged checks pass; the same function, or a file we cannot read, needs a human
     if (res.symbolOverlap.length) res.needsHuman.push(`${base} also changed ${res.symbolOverlap.slice(0, 2).map((o) => `${o.file}${o.symbols[0] === '(top of file)' ? '' : ` (${o.symbols.slice(0, 2).join(', ')})`}`).join(', ')}`);

@@ -235,6 +235,17 @@ test('integrate --auto: a simple change lands, a big one or one overlapping the 
   assert.match(r3.needsHuman.join(), /also changed lib\.js/);
 });
 
+test('integrate --auto: tests the tester wrote do not count toward the size limit', () => {
+  const { main, g } = repo();
+  const w = createWorkspace(main, 'withtests');
+  fs.writeFileSync(path.join(w.dir, 'feature.js'), 'x\n');
+  fs.mkdirSync(path.join(w.dir, 'tests'), { recursive: true });
+  fs.writeFileSync(path.join(w.dir, 'tests', 'big.test.js'), 'y\n'.repeat(300));
+  const r = integrate(main, 'withtests', { commit: true, auto: { maxFiles: 2, maxLines: 50 } });
+  assert.deepEqual(r.needsHuman, [], r.needsHuman.join());
+  assert.equal(g(main, 'ls-files', '--', 'tests/big.test.js'), 'tests/big.test.js');
+});
+
 test('daemon: with two workspaces running, supervised becomes gated (review every turn, commits wait); one alone stays supervised', async () => {
   const { tmp, main } = repo();
   process.env.ZRUN_HOME = path.join(tmp, 'home');

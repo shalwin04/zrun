@@ -90,6 +90,19 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
   const monitor = new TermMonitor(engineFor);
 
   // ---- file watching (human edits in the IDE) -----------------------------
+  /** True when the file's content is exactly what HEAD has (a landing, checkout or pull wrote it, not a person typing). */
+  function matchesHead(root: string, abs: string): boolean {
+    try {
+      const rel = path.relative(root, abs).split(path.sep).join('/');
+      if (!rel || rel.startsWith('..')) return false;
+      const head = spawnSync('git', ['-C', root, 'rev-parse', `HEAD:${rel}`], { encoding: 'utf8' });
+      if (head.status !== 0) return false;
+      const cur = spawnSync('git', ['-C', root, 'hash-object', '--', abs], { encoding: 'utf8' });
+      return cur.status === 0 && cur.stdout.trim() === head.stdout.trim();
+    } catch {
+      return false;
+    }
+  }
   function ensureWatcher(projectId: string, root: string): void {
     if (watchers.has(projectId)) return;
     const timers = new Map<string, NodeJS.Timeout>();
@@ -104,7 +117,10 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
           abs,
           setTimeout(() => {
             timers.delete(abs);
-            if (Date.now() >= (landingQuiet.get(projectId) ?? 0)) co.humanSave(projectId, root, abs);
+            if (Date.now() < (landingQuiet.get(projectId) ?? 0)) return;
+            // a file that now matches the committed version is a landing, checkout or pull (not an edit in progress)
+            if (matchesHead(root, abs)) return;
+            co.humanSave(projectId, root, abs);
           }, 500),
         );
       });
