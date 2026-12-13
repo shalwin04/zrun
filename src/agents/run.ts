@@ -60,6 +60,19 @@ export function claudeSettings(node: string, cli: string, role: string): object 
   };
 }
 
+/**
+ * Codex starts MCP servers with a filtered environment, so ZRUN_TOKEN from the parent never reaches them (the tools then fail with
+ * "unknown or expired session token"). The token and role are handed to the server explicitly in its config instead.
+ */
+export function codexMcpArgs(node: string, cli: string, token: string, role: string): string[] {
+  const toml = (v: string) => JSON.stringify(v); // a JSON string is a valid TOML basic string
+  return [
+    '-c', `mcp_servers.zrun.command=${toml(node)}`,
+    '-c', `mcp_servers.zrun.args=${JSON.stringify([cli, 'mcp'])}`,
+    '-c', `mcp_servers.zrun.env={ ZRUN_TOKEN = ${toml(token)}, ZRUN_ROLE = ${toml(role)} }`,
+  ];
+}
+
 /** The tmux pane this process runs in, if any. tmux sets TMUX (socket path first) and TMUX_PANE. */
 export function currentPane(env = process.env): { socket: string; id: string } | undefined {
   const socket = env.TMUX?.split(',')[0];
@@ -98,12 +111,7 @@ export async function runAgent(agent: string, args: string[], opts: { role?: 'bu
     argv = ['--settings', settings, '--mcp-config', mcp, '--append-system-prompt', guide, ...args, ...extraArgs()];
   } else {
     bin = 'codex';
-    argv = [
-      '-c', `mcp_servers.zrun.command=${q(node)}`,
-      '-c', `mcp_servers.zrun.args=${JSON.stringify([cli, 'mcp'])}`,
-      ...args,
-      ...extraArgs(),
-    ];
+    argv = [...codexMcpArgs(node, cli, reg.token, role), ...args, ...extraArgs()];
   }
 
   process.stderr.write(`zrun: session ${reg.label} on ${cwd}\n`);
