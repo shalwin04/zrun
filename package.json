@@ -1,0 +1,46 @@
+{
+  "name": "@zlock/zrun",
+  "version": "0.0.1",
+  "description": "Local-first coordination and handoff layer for coding agents (Claude Code, Codex)",
+  "type": "module",
+  "bin": {
+    "zrun": "./dist/src/cli.js"
+  },
+  "files": [
+    "dist/src",
+    "docs/site",
+    "LICENSE",
+    "NOTICE",
+    "README.md",
+    "SECURITY.md",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc && node -e \"require('fs').chmodSync('dist/src/cli.js',0o755)\"",
+    "dev": "tsc --watch",
+    "lint": "tsc --noEmit",
+    "test": "npm run build && node --test \"dist/test/**/*.test.js\"",
+    "clean": "rm -rf dist",
+    "prepublishOnly": "npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  },
+  "license": "Apache-2.0",
+  "private": true,
+  "publishConfig": {
+    "access": "public"
+  },
+  "keywords": [
+    "coding-agents",
+    "claude-code",
+    "codex",
+    "multi-agent",
+    "harness",
+    "git-worktree"
+  ]
+}
