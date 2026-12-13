@@ -268,7 +268,6 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
     }
     const cfg = cfgFor(root).review;
     if (!builder.pane) return { spawning: false, why: 'the builder is not running in a zrun tmux pane' };
-    if (builder.agent !== 'claude') return { spawning: false, why: `the ${role} runs on claude for now` };
     if (role === 'reviewer' && cfg.reviewer !== 'same') return { spawning: false, why: 'cross-agent review is not available yet' };
     try {
       const q = (x: string) => `'${x.replace(/'/g, `'\\''`)}'`;
@@ -278,7 +277,7 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
         session: '',
         from: from.id,
         cwd: builder.root,
-        command: `${q(process.execPath)} ${q(cliEntry())} run --role ${role} ${builder.agent}`,
+        command: `${q(process.execPath)} ${q(cliEntry())} run --role ${role} claude`, // helpers are Claude, whatever the builder is (a Codex change gets a second opinion from another model family)
         split: sibling ? 'down' : 'left',
         detached: true,
       });

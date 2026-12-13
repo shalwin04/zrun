@@ -174,7 +174,7 @@ async function main(argv: string[]): Promise<number> {
         return 0;
       }
       if (agent !== 'claude') {
-        process.stderr.write(`zrun: the ${role} runs on claude for now (Codex waits for Codex hook verification)\n`);
+        process.stderr.write(`zrun: the ${role} always runs on claude (a Codex builder still gets one)\n`);
         return 1;
       }
       const engine = defaultEngine();
