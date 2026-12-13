@@ -67,7 +67,7 @@ export async function doctor(cwd: string): Promise<Check[]> {
     add('claude', missing.length ? 'fail' : 'ok', missing.length ? `${claude.out}: lacks ${missing.join(', ')}` : `${claude.out} (supports the flags zrun uses)`);
   }
   const codex = run('codex', ['--version']);
-  add('codex', codex.ok ? 'warn' : 'warn', codex.ok ? `${codex.out}: partial support (MCP tools and handoff; no edit blocking)` : 'not found on PATH');
+  add('codex', codex.ok ? 'warn' : 'warn', codex.ok ? `${codex.out}: hooks, MCP tools and handoff (trust the zrun hooks once with /hooks)` : 'not found on PATH');
 
   const dir = dataDir();
   const mode = fs.statSync(dir).mode & 0o077;

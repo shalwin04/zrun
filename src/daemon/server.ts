@@ -846,6 +846,7 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
     /** Text injected when the developer submits a prompt: who else is here and what they are doing. */
     prompt_context: (s, p) => {
       const label = sessionLabel(s);
+      if (!synthetic) hooked.add(s.id); // a real hook called: the agent reports its own turns
       const prompt = typeof p.prompt === 'string' ? p.prompt.trim() : '';
       if (prompt) {
         // a new task from the developer: start a fresh turn and tell everyone else what this agent was asked to do
@@ -1370,7 +1371,10 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
   // A turn starts when it turns busy and ends after it has been quiet for a few seconds; the files that
   // changed in between are recorded as its edits, then the usual checks > tests > review run.
   const hookless = new Map<string, { open: boolean; quiet: number; lastSig: string; changedAt: number }>();
-  const isHookless = (s: Session) => /^codex/i.test(s.agent) && !isHelper(s);
+  /** Sessions whose hooks have fired: their turns are reported by the agent itself, so the pane/file inference stands down. */
+  const hooked = new Set<string>();
+  let synthetic = false;
+  const isHookless = (s: Session) => /^codex/i.test(s.agent) && !isHelper(s) && !hooked.has(s.id);
   function observeHookless(): void {
     for (const s of co.sessions.values()) {
       if (!isHookless(s)) continue;
@@ -1401,7 +1405,8 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
           o.open = true;
           // the task is the last thing typed at the prompt that was not a zrun note
           const asked = (text ?? '').split('\n').map((l) => /^\s*›\s+(.+)$/.exec(l)?.[1]?.trim()).filter((l): l is string => !!l && !/^zrun:|^Ask Codex/i.test(l)).pop();
-          sessionMethods.prompt_context!(s, { prompt: asked ?? 'work in Codex' });
+          synthetic = true;
+          try { sessionMethods.prompt_context!(s, { prompt: asked ?? 'work in Codex' }); } finally { synthetic = false; }
         } else sync();
       } else if (o.open) {
         if (++o.quiet >= 3) {

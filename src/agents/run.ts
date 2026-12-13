@@ -73,6 +73,30 @@ export function codexMcpArgs(node: string, cli: string, token: string, role: str
   ];
 }
 
+const tomlValue = (v: unknown): string =>
+  Array.isArray(v) ? `[${v.map(tomlValue).join(', ')}]`
+  : v && typeof v === 'object' ? `{ ${Object.entries(v).map(([k, x]) => `${JSON.stringify(k)} = ${tomlValue(x)}`).join(', ')} }`
+  : JSON.stringify(v);
+
+/**
+ * Codex has lifecycle hooks too (UserPromptSubmit, PreToolUse, PostToolUse, PermissionRequest, Stop), configured under [hooks].
+ * They are handed over per launch with -c, so nothing is written to the developer's config or project. Codex asks the developer to
+ * trust a hook definition once (/hooks); the commands are identical on every launch, so the trust persists.
+ */
+export function codexHookArgs(node: string, cli: string): string[] {
+  const hook = (kind: string, timeout?: number) => [{ type: 'command', command: `${q(node)} ${q(cli)} hook ${kind}`, ...(timeout ? { timeout } : {}) }];
+  const edit = 'apply_patch|Edit|Write';
+  const events: Record<string, unknown[]> = {
+    UserPromptSubmit: [{ hooks: hook('prompt') }],
+    SessionStart: [{ hooks: hook('session-start') }],
+    Stop: [{ hooks: hook('stop', 900) }],
+    PermissionRequest: [{ matcher: '^mcp__zrun__', hooks: hook('perm-allow') }],
+    PreToolUse: [{ matcher: edit, hooks: hook('pre-edit') }, { matcher: 'Bash', hooks: hook('pre-bash', 900) }],
+    PostToolUse: [{ matcher: 'Bash', hooks: hook('post-bash') }, { matcher: edit, hooks: hook('post-edit') }, { matcher: '.*', hooks: hook('any-post') }],
+  };
+  return Object.entries(events).flatMap(([name, groups]) => ['-c', `hooks.${name}=${tomlValue(groups)}`]);
+}
+
 /** The tmux pane this process runs in, if any. tmux sets TMUX (socket path first) and TMUX_PANE. */
 export function currentPane(env = process.env): { socket: string; id: string } | undefined {
   const socket = env.TMUX?.split(',')[0];
@@ -111,7 +135,7 @@ export async function runAgent(agent: string, args: string[], opts: { role?: 'bu
     argv = ['--settings', settings, '--mcp-config', mcp, '--append-system-prompt', guide, ...args, ...extraArgs()];
   } else {
     bin = 'codex';
-    argv = [...codexMcpArgs(node, cli, reg.token, role), ...args, ...extraArgs()];
+    argv = [...codexMcpArgs(node, cli, reg.token, role), ...codexHookArgs(node, cli), ...args, ...extraArgs()];
   }
 
   process.stderr.write(`zrun: session ${reg.label} on ${cwd}\n`);

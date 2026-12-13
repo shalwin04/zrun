@@ -15,10 +15,19 @@ function readStdin(): Promise<string> {
   });
 }
 
-function targetPath(input: any): string | null {
+/** Files named in an apply_patch (Codex) body: "*** Add File: x", "*** Update File: x", "*** Delete File: x", "*** Move to: y". */
+export function patchPaths(patch: string): string[] {
+  const out: string[] = [];
+  for (const m of patch.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to):\s*(.+?)\s*$/gm)) if (m[1]) out.push(m[1]);
+  return [...new Set(out)];
+}
+
+/** The files a tool call touches: Claude's file_path, or the paths inside a Codex apply_patch. */
+export function targetPaths(input: any): string[] {
   const ti = input?.tool_input ?? {};
+  if (input?.tool_name === 'apply_patch' && typeof ti.command === 'string') return patchPaths(ti.command);
   const p = ti.file_path ?? ti.notebook_path ?? ti.path;
-  return typeof p === 'string' && p ? p : null;
+  return typeof p === 'string' && p ? [p] : [];
 }
 
 /** Push anything new from other agents into this agent's context (PostToolUse additionalContext). */
@@ -53,6 +62,11 @@ export async function runHook(kind: string): Promise<number> {
     } catch {
       /* debug only */
     }
+  }
+  if (kind === 'perm-allow') {
+    // Codex asks before each MCP call; zrun's own coordination tools never need the developer's approval
+    process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } }) + '\n');
+    return 0;
   }
   try {
     if (kind === 'session-start') {
@@ -137,20 +151,22 @@ export async function runHook(kind: string): Promise<number> {
   } catch {
     return 0;
   }
-  const p = targetPath(input);
-  if (!p) return 0;
+  const paths = targetPaths(input);
+  if (!paths.length) return 0;
   try {
     if (kind === 'pre-edit') {
-      const r = await call<{ allow: boolean; reason?: string }>('check_edit', { path: p }, { token });
-      if (!r.allow) {
-        process.stderr.write(`zrun: ${r.reason ?? 'edit not allowed right now'}\n`);
-        return 2;
+      for (const p of paths) {
+        const r = await call<{ allow: boolean; reason?: string }>('check_edit', { path: p }, { token });
+        if (!r.allow) {
+          process.stderr.write(`zrun: ${r.reason ?? 'edit not allowed right now'}\n`);
+          return 2;
+        }
       }
     } else if (kind === 'post-read') {
-      await call('record_read', { path: p }, { token });
+      await call('record_read', { path: paths[0]! }, { token });
       return await emitInbox(token);
     } else if (kind === 'post-edit') {
-      await call('record_edit', { path: p }, { token });
+      for (const p of paths) await call('record_edit', { path: p }, { token });
       return await emitInbox(token);
     }
   } catch {
