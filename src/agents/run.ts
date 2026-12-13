@@ -84,7 +84,11 @@ const tomlValue = (v: unknown): string =>
  * trust a hook definition once (/hooks); the commands are identical on every launch, so the trust persists.
  */
 export function codexHookArgs(node: string, cli: string): string[] {
-  const hook = (kind: string, timeout?: number) => [{ type: 'command', command: `${q(node)} ${q(cli)} hook ${kind}`, ...(timeout ? { timeout } : {}) }];
+  const say: Record<string, string> = {
+    prompt: 'zrun: sharing context', 'session-start': 'zrun: loading handoff', stop: 'zrun: checking the turn', 'perm-allow': 'zrun: approving zrun tools',
+    'pre-edit': 'zrun: checking file claims', 'pre-bash': 'zrun: checking command', 'post-bash': 'zrun: recording command', 'post-edit': 'zrun: recording edit', 'any-post': 'zrun: checking for notes',
+  };
+  const hook = (kind: string, timeout?: number) => [{ type: 'command', command: `${q(node)} ${q(cli)} hook ${kind}`, statusMessage: say[kind], ...(timeout ? { timeout } : {}) }];
   const edit = 'apply_patch|Edit|Write';
   const events: Record<string, unknown[]> = {
     UserPromptSubmit: [{ hooks: hook('prompt') }],
