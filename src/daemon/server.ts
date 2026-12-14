@@ -31,7 +31,9 @@ import type { PaneEngine } from '../term/pane.js';
 import { TmuxEngine } from '../term/tmux.js';
 import { renderHandoff } from '../handoff/brief.js';
 import { liveState } from '../handoff/live.js';
-import { FileStore, type Store } from '../storage/store.js';
+import { FileStore, MemoryStore, type Store } from '../storage/store.js';
+import { SyncedStore } from '../storage/synced.js';
+import { GatewayClient } from '../gateway/client.js';
 import type { Session } from '../core/types.js';
 
 type Params = Record<string, unknown>;
@@ -71,7 +73,23 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
   const socket = opts.socket ?? socketPath();
   const build = serverBuild();
   const reviewerBootMs = opts.reviewerBootMs ?? 2500;
-  const store = opts.store ?? new FileStore(path.join(dataDir(), 'projects.json'));
+  const baseStore = opts.store ?? new FileStore(path.join(dataDir(), 'projects.json'));
+  // ZRUN_GATEWAY_URL: keep notes, working state and the brief in step with a shared gateway (see "zrun gateway serve").
+  // The local store stays the one the daemon reads and writes, so it works the same when the gateway is down.
+  let synced: SyncedStore | undefined;
+  const store: Store = (() => {
+    const url = process.env.ZRUN_GATEWAY_URL;
+    if (!url || !(baseStore instanceof MemoryStore)) return baseStore;
+    const shared = process.env.ZRUN_GATEWAY_PROJECT;
+    let warned = false;
+    synced = new SyncedStore(baseStore, new GatewayClient(url, process.env.ZRUN_GATEWAY_TOKEN), {
+      remoteId: (id) => shared ?? id,
+      nextSeq: () => ++noteSeq,
+      onError: (e) => { if (!warned) { warned = true; process.stderr.write(`zrun: gateway ${url} not reachable (${e instanceof Error ? e.message : String(e)}); working locally and retrying\n`); } },
+    });
+    if (!shared) process.stderr.write('zrun: ZRUN_GATEWAY_URL is set without ZRUN_GATEWAY_PROJECT: project ids differ between machines, so nothing will be shared. Set the same project name on each.\n');
+    return synced;
+  })();
   const co = new Coordinator(store);
   // a builder that disappears mid-turn was stopped by the developer (closed the pane, quit): record it
   co.onEnd = (x) => { if (x.turnOpen && x.role !== 'reviewer' && x.role !== 'tester') logEvent(x.projectId, { kind: 'interrupted', label: sessionLabel(x), why: 'exit' }); };
@@ -1458,6 +1476,8 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
     }
   }, opts.monitorMs ?? 3000);
   monitorTimer.unref();
+  const syncTimer = synced ? setInterval(() => void synced!.sync().catch(() => {}), 3000) : null;
+  syncTimer?.unref();
 
   return {
     socket,
@@ -1465,9 +1485,11 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
     async close() {
       clearInterval(sweeper);
       clearInterval(monitorTimer);
+      if (syncTimer) clearInterval(syncTimer);
       for (const w of watchers.values()) w.close();
       watchers.clear();
-      if (store instanceof FileStore) store.flush();
+      if (synced) await synced.flush().catch(() => {});
+      if (baseStore instanceof FileStore) baseStore.flush();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       if (process.platform !== 'win32') fs.rmSync(socket, { force: true });
     },

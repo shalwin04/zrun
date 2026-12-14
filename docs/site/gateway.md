@@ -26,4 +26,13 @@ Every request needs `Authorization: Bearer <token>`. The server refuses to liste
 | `GET/PUT /v1/projects/:id/brief` | the project brief |
 | `POST /v1/leases/acquire`, `/renew`, `/release`, `GET /v1/leases/get`, `GET /v1/leases?prefix=` | leases |
 
-The TypeScript client (`GatewayClient` in the package) implements the same store contract the local daemon uses, as promises, and passes the same conformance tests. The daemon itself still uses its local store; pointing it at a gateway is the next step.
+The TypeScript client (`GatewayClient` in the package) implements the same store contract the local daemon uses, as promises, and passes the same conformance tests. ## Pointing a daemon at it
+
+```bash
+export ZRUN_GATEWAY_URL=http://team-host:8787
+export ZRUN_GATEWAY_TOKEN=...
+export ZRUN_GATEWAY_PROJECT=team-app     # the same name on every machine
+zrun daemon stop; zrun term claude codex
+```
+
+The daemon keeps its local store as the one it reads and writes, so nothing slows down and it works with the gateway down (it says so once and retries). Writes are replayed to the gateway in order; every few seconds the daemon pulls what others wrote. Notes are merged (never added twice). The working state is last-writer-wins: if someone else wrote first, the daemon takes their version and writes its own on top, so both stay in the history. Claims (which agent holds which file) are not shared yet: each machine still sees only its own agents' claims, so agree on who edits what with notes. Moving claims onto gateway leases is the next step.

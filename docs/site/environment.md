@@ -14,6 +14,8 @@ description: Variables zrun reads and sets.
 | ZRUN_REVIEW | override review mode |
 | ZRUN_AGENT_ARGS | extra flags for every agent launch |
 | ZRUN_HOOK_DUMP | debug: append hook payloads to a file |
-| ZRUN_GATEWAY_TOKEN | bearer token for `zrun gateway serve` (otherwise one is generated and shown once) |
+| ZRUN_GATEWAY_TOKEN | bearer token for `zrun gateway serve` (otherwise one is generated and shown once), and the token a daemon uses to reach it |
+| ZRUN_GATEWAY_URL | point this machine's daemon at a gateway to share notes, working state and the brief |
+| ZRUN_GATEWAY_PROJECT | the shared project name (the same on every machine; local project ids differ by path) |
 | ZRUN_WORKSPACE | set inside a workspace agent |
 | ZRUN_WORKSPACE_INDEX | workspace number; `PORT` defaults to 3000+10*index |

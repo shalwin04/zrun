@@ -52,6 +52,34 @@ export class MemoryStore implements Store {
 
   protected changed(): void {}
 
+  /** Ids of the projects this store has seen. */
+  projectIds(): string[] {
+    return [...this.projects.keys()];
+  }
+
+  /** Take a note that came from elsewhere (another daemon): ignored if already here, kept in time order. Returns whether it was new. */
+  adoptNote(projectId: string, note: Note): boolean {
+    const p = this.project(projectId);
+    const same = (n: Note) => n.at === note.at && n.author === note.author && n.text === note.text && (n.to ?? '') === (note.to ?? '');
+    if (p.notes.some(same)) return false;
+    let i = p.notes.length;
+    while (i > 0 && p.notes[i - 1]!.at > note.at) i--;
+    p.notes.splice(i, 0, note);
+    if (p.notes.length > MAX_NOTES) p.notes.splice(0, p.notes.length - MAX_NOTES);
+    this.changed();
+    return true;
+  }
+
+  /** Take a working state that came from elsewhere as the next local version (local numbering stays monotonic). */
+  adoptState(projectId: string, v: StateVersion): StateVersion {
+    const p = this.project(projectId);
+    const adopted: StateVersion = { ...v, version: (p.states.at(-1)?.version ?? 0) + 1 };
+    p.states.push(adopted);
+    if (p.states.length > MAX_STATES) p.states.splice(0, p.states.length - MAX_STATES);
+    this.changed();
+    return adopted;
+  }
+
   addNote(projectId: string, note: Note): void {
     const p = this.project(projectId);
     p.notes.push(note);
