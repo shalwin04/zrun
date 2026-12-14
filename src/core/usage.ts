@@ -23,7 +23,7 @@ export interface TurnUsage {
 
 export const totalTokens = (u: Pick<TurnUsage, 'input' | 'cacheWrite' | 'cacheRead' | 'output'>) => u.input + u.cacheWrite + u.cacheRead + u.output;
 
-/** USD per million tokens: [input, output]. List-price estimates by model family; cache reads cost 0.1x input, cache writes 1.25x. Override in <data dir>/prices.json. */
+/** USD per million tokens: [input, output]. List-price estimates by model family (Codex models have no default price: add e.g. {"gpt": [in, out]} to prices.json to see a cost; tokens and token budgets work without it); cache reads cost 0.1x input, cache writes 1.25x. Override in <data dir>/prices.json. */
 const DEFAULT_PRICES: Record<string, [number, number]> = { opus: [15, 75], sonnet: [3, 15], haiku: [1, 5], fable: [15, 75] };
 
 function prices(): Record<string, [number, number]> {
@@ -71,7 +71,22 @@ export function readUsage(file: string, from: number): TurnUsage | undefined {
   }
   const seen = new Map<string, { model: string; input: number; cw: number; cr: number; out: number }>();
   let n = 0;
+  // Codex's rollout: a token_count event per model call (input_tokens includes the cached part), and the model named in turn_context
+  const codex: { input: number; cr: number; out: number }[] = [];
+  let codexModel = '';
   for (const line of text.split('\n')) {
+    if (line.includes('"turn_context"') || line.includes('"session_meta"')) {
+      try { const d = JSON.parse(line); const m = d?.payload?.model ?? d?.payload?.meta?.model; if (typeof m === 'string' && m) codexModel = m; } catch { /* partial line */ }
+      continue;
+    }
+    if (line.includes('"token_count"')) {
+      try {
+        const info = JSON.parse(line)?.payload?.info;
+        const l = info?.last_token_usage;
+        if (l) codex.push({ input: Math.max(0, (l.input_tokens ?? 0) - (l.cached_input_tokens ?? 0)), cr: l.cached_input_tokens ?? 0, out: l.output_tokens ?? 0 });
+      } catch { /* partial line */ }
+      continue;
+    }
     if (!line.includes('"usage"')) continue;
     let d: any;
     try {
@@ -84,6 +99,12 @@ export function readUsage(file: string, from: number): TurnUsage | undefined {
     const u = m.usage;
     // streamed messages are logged more than once with growing output: keep the last per message id
     seen.set(String(m.id ?? `n${n++}`), { model: String(m.model ?? d.requestedModel ?? ''), input: u.input_tokens ?? 0, cw: u.cache_creation_input_tokens ?? 0, cr: u.cache_read_input_tokens ?? 0, out: u.output_tokens ?? 0 });
+  }
+  if (!seen.size && codex.length) {
+    const sum = { input: 0, cacheWrite: 0, cacheRead: 0, output: 0 };
+    for (const x of codex) { sum.input += x.input; sum.cacheRead += x.cr; sum.output += x.out; }
+    const first = codex[0]!;
+    return { model: codexModel, calls: codex.length, ...sum, prefix: first.input + first.cr, usd: priceOf(codexModel, sum) };
   }
   if (!seen.size) return undefined;
   const all = [...seen.values()];
