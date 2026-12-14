@@ -15,6 +15,6 @@ test("report: time per stage and how changes ended", () => {
   ];
   const r = summarize(ev);
   assert.deepEqual(r.stages.map((s) => [s.stage, s.avgSec]), [["build", 27], ["tests", 60], ["review", 30]]);
-  assert.deepEqual(r.endings, { passed: 1, gatedOut: 1, budgetOut: 0, stuck: 1 });
+  assert.deepEqual(r.endings, { passed: 1, gatedOut: 1, budgetOut: 0, stuck: 1, humanStopped: 0 });
   assert.match(renderReport(r), /how changes ended: 1 passed, 1 gated out/);
 });

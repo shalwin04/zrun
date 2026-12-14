@@ -50,6 +50,8 @@ export interface Session {
   intentFiles?: string[];
   served?: number;
   testsWeak?: boolean;
+  /** A turn is in progress (set when the developer prompts, cleared when the turn ends). A session that vanishes with this set was stopped. */
+  turnOpen?: boolean;
   spentUsd?: number;
   spentTokens?: number;
   lastSig?: { tests?: string; review?: string };

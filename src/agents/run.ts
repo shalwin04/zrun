@@ -86,7 +86,7 @@ const tomlValue = (v: unknown): string =>
 export function codexHookArgs(node: string, cli: string): string[] {
   const say: Record<string, string> = {
     prompt: 'zrun: sharing context', 'session-start': 'zrun: loading handoff', stop: 'zrun: checking the turn', 'perm-allow': 'zrun: approving zrun tools',
-    'pre-edit': 'zrun: checking file claims', 'pre-bash': 'zrun: checking command', 'post-bash': 'zrun: recording command', 'post-edit': 'zrun: recording edit', 'any-post': 'zrun: checking for notes',
+    'pre-edit': 'zrun: checking file claims', 'pre-bash': 'zrun: checking command', 'post-bash': 'zrun: recording command', 'post-edit': 'zrun: recording edit', 'any-post': 'zrun: checking for notes', interrupt: 'zrun: noting the interrupt',
   };
   const hook = (kind: string, timeout?: number) => [{ type: 'command', command: `${q(node)} ${q(cli)} hook ${kind}`, statusMessage: say[kind], ...(timeout ? { timeout } : {}) }];
   const edit = 'apply_patch|Edit|Write';
@@ -94,6 +94,7 @@ export function codexHookArgs(node: string, cli: string): string[] {
     UserPromptSubmit: [{ hooks: hook('prompt') }],
     SessionStart: [{ hooks: hook('session-start') }],
     Stop: [{ hooks: hook('stop', 900) }],
+    Interrupt: [{ hooks: hook('interrupt', 3) }],
     PermissionRequest: [{ matcher: '^mcp__zrun__', hooks: hook('perm-allow') }],
     PreToolUse: [{ matcher: edit, hooks: hook('pre-edit') }, { matcher: 'Bash', hooks: hook('pre-bash', 900) }],
     PostToolUse: [{ matcher: 'Bash', hooks: hook('post-bash') }, { matcher: edit, hooks: hook('post-edit') }, { matcher: '.*', hooks: hook('any-post') }],

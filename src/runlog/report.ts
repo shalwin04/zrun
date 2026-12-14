@@ -30,8 +30,10 @@ export interface Report {
   usage: { role: string; turns: number; calls: number; tokens: number; prefix: number; output: number; usd: number }[];
   /** Average seconds per stage (build = builder turns). */
   stages: { stage: string; n: number; avgSec: number }[];
-  /** How changes ended: passed, gated-out (checks kept failing), budget-out, stuck. Human-stopped is not recorded yet. */
-  endings: { passed: number; gatedOut: number; budgetOut: number; stuck: number };
+  /** How changes ended: passed, gated-out (checks kept failing), budget-out, stuck. Human-stopped: the developer interrupted, or the agent was closed mid-turn. */
+  endings: { passed: number; gatedOut: number; budgetOut: number; stuck: number; humanStopped: number };
+  /** Reviews that approved while another signal disagreed. */
+  disagreements: number;
   tax?: { ratio: number; usd: number; builderUsd: number; tokenRatio: number };
 }
 
@@ -54,7 +56,7 @@ export function summarize(events: RunEvent[]): Report {
   const attemptSeen = new Set<string>();
   const stageMs = new Map<string, { n: number; ms: number }>();
   const addStage = (k: string, ms: number) => { const x = stageMs.get(k) ?? { n: 0, ms: 0 }; x.n++; x.ms += ms; stageMs.set(k, x); };
-  let gatedOut = 0, budgetOut = 0, stuck = 0, turnsTotal = 0;
+  let gatedOut = 0, budgetOut = 0, stuck = 0, turnsTotal = 0, humanStopped = 0, disagreements = 0;
 
   for (const e of events) {
     if (e.kind === 'session') sessions++;
@@ -91,6 +93,8 @@ export function summarize(events: RunEvent[]): Report {
       reasons.set(r, (reasons.get(r) ?? 0) + 1);
     } else if (e.kind === 'stage') addStage(e.stage, e.ms);
     else if (e.kind === 'stuck') stuck++;
+    else if (e.kind === 'interrupted') humanStopped++;
+    else if (e.kind === 'disagree') disagreements++;
     else if (e.kind === 'checkpoint') checkpoints++;
     else if (e.kind === 'limit') agent(e.label).limits++;
     else if (e.kind === 'usage') {
@@ -117,7 +121,8 @@ export function summarize(events: RunEvent[]): Report {
     checkpoints,
     sessions,
     stages: [...stageMs.entries()].map(([stage, x]) => ({ stage, n: x.n, avgSec: Math.round(x.ms / x.n / 1000) })),
-    endings: { passed: Math.max(0, turnsTotal - gatedOut - budgetOut - stuck), gatedOut, budgetOut, stuck },
+    endings: { passed: Math.max(0, turnsTotal - gatedOut - budgetOut - stuck), gatedOut, budgetOut, stuck, humanStopped },
+    disagreements,
     usage: [...use.values()].sort((a, b) => b.tokens - a.tokens),
     tax: (() => {
       const b = use.get('builder');
@@ -151,7 +156,8 @@ export function renderReport(r: Report, label = 'all time'): string {
   L.push(`checkpoints taken: ${r.checkpoints}`);
   if (r.stages.length) L.push(`time per stage (average): ${r.stages.map((x) => `${x.stage} ${x.avgSec}s (${x.n})`).join(', ')}`);
   const en = r.endings;
-  if (en.passed || en.gatedOut || en.budgetOut || en.stuck) L.push(`how changes ended: ${en.passed} passed, ${en.gatedOut} gated out (checks kept failing), ${en.budgetOut} budget-out, ${en.stuck} stuck`);
+  if (en.passed || en.gatedOut || en.budgetOut || en.stuck || en.humanStopped) L.push(`how changes ended: ${en.passed} passed, ${en.gatedOut} gated out (checks kept failing), ${en.budgetOut} budget-out, ${en.stuck} stuck, ${en.humanStopped} stopped by you`);
+  if (r.disagreements) L.push(`reviews that approved while the tests or the diff disagreed: ${r.disagreements} (held for you)`);
   if (r.usage.length) {
     L.push('', 'tokens and estimated cost (from the agents\' own transcripts; prices are list-price estimates, edit prices.json)');
     L.push('role        turns  calls   tokens  prefix/turn   output   est. cost');

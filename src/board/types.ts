@@ -92,6 +92,10 @@ export interface Receipt {
   helperUsd?: number;
   risk?: 'low' | 'medium' | 'high';
   riskWhy?: string;
+  /** The reviewer approved although another signal disagrees (weak tests, reward-hack flags): a human looks before it lands. */
+  disagree?: string;
+  /** The builder and the reviewer are different model families. */
+  crossFamily?: boolean;
 }
 
 export interface BoardState {

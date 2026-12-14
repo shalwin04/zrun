@@ -68,6 +68,10 @@ export async function runHook(kind: string): Promise<number> {
     process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } }) + '\n');
     return 0;
   }
+  if (kind === 'interrupt') {
+    try { await call('interrupted', {}, { token }); } catch { /* never break the agent */ }
+    return 0;
+  }
   try {
     if (kind === 'session-start') {
       const r = await call<{ text: string }>('handoff_text', {}, { token });

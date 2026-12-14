@@ -9,6 +9,7 @@ import { renderPacket, turnHash } from '../review/packet.js';
 import { checkBudget, checkCommand, checkPath, loadHarness, matchesAny, renderContract } from '../harness/policy.js';
 import { createCheckpoint } from '../harness/checkpoint.js';
 import { assessRisk } from '../harness/risk.js';
+import { rewardHackFlags } from '../review/flags.js';
 import { testsFailBefore } from '../harness/mutation.js';
 import { logEvent } from '../runlog/log.js';
 import { renderTesterPacket, renderTestFailures } from '../tester/packet.js';
@@ -72,6 +73,8 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
   const reviewerBootMs = opts.reviewerBootMs ?? 2500;
   const store = opts.store ?? new FileStore(path.join(dataDir(), 'projects.json'));
   const co = new Coordinator(store);
+  // a builder that disappears mid-turn was stopped by the developer (closed the pane, quit): record it
+  co.onEnd = (x) => { if (x.turnOpen && x.role !== 'reviewer' && x.role !== 'tester') logEvent(x.projectId, { kind: 'interrupted', label: sessionLabel(x), why: 'exit' }); };
   /** While zrun itself lands a workspace, the files that change in the main checkout are not the developer's edits. */
   const landingQuiet = new Map<string, number>();
   /** The settings in force: with two or more workspaces running, "supervised" is raised to "gated" (workspace.gate). */
@@ -648,11 +651,20 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
       return { ok: true, ...gate, checks, cwd: s.root };
     },
     shell_end: (s) => (touch(s), co.shellEnd(s), { ok: true }),
+    /** The developer interrupted the agent mid-turn (Codex's Interrupt hook): note it, give the files back, and do not send half-done work down the pipeline. */
+    interrupted: (s) => {
+      if (s.turnOpen && !isHelper(s)) logEvent(s.projectId, { kind: 'interrupted', label: sessionLabel(s), why: 'interrupt' });
+      s.turnOpen = false;
+      s.phase = 'idle';
+      co.releaseAuto(s);
+      return { ok: true };
+    },
     /** What changed since this agent last looked: notes and working state from others. Empty when nothing is new. */
     inbox: (s) => ({ text: drainInbox(s) }),
     /** The agent's turn ended: it is idle now, so give back the files it was editing. */
     turn_end: (s, p) => {
       const label = sessionLabel(s);
+      s.turnOpen = false;
       if (typeof p.transcript === 'string' && p.transcript) s.transcript = p.transcript;
       // tokens and cost of this turn, read from the agent's transcript
       if (s.transcript && s.transcriptPos !== undefined) {
@@ -753,7 +765,15 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
         }
       }
       emit(s.projectId, sessionLabel(s), `${sessionLabel(s)} reviewed ${rec.builder}'s change: ${rec.verdict === 'approve' ? 'approved' : `${sent.length} issue(s) to fix`}.`);
-      if (ctx) patchReceipt(s.projectId, ctx.builderId, ctx.turnAt, { review: rec.verdict });
+      // approved, yet another signal disagrees (the new tests also pass without the change; the diff mutes or weakens tests): a human looks before it lands
+      let disagree: string | undefined;
+      if (rec.verdict === 'approve' && builder) {
+        const flags = builder.lastTurn ? rewardHackFlags(builder.lastTurn.diff.text) : [];
+        if (builder.testsWeak) disagree = 'the reviewer approved, but the new tests also pass without the change';
+        else if (flags.length) disagree = `the reviewer approved, but the diff ${flags.slice(0, 2).map((f) => f.text).join('; ')}`;
+        if (disagree) { logEvent(s.projectId, { kind: 'disagree', builder: rec.builder, why: disagree, crossFamily: builder.agent !== s.agent }); emit(s.projectId, 'zrun', `${rec.builder}: ${disagree}. It is held for you.`); }
+      }
+      if (ctx) patchReceipt(s.projectId, ctx.builderId, ctx.turnAt, { review: rec.verdict, ...(disagree ? { disagree } : {}), ...(builder && builder.agent !== s.agent ? { crossFamily: true } : {}) });
       if (ctx?.startedAt && builder) logEvent(s.projectId, { kind: 'stage', builder: sessionLabel(builder), stage: 'review', ms: Date.now() - ctx.startedAt });
       s.reviewing = undefined;
       const nextR = helperQueue.get(`${s.projectId}:reviewer`)?.shift();
@@ -858,6 +878,7 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
         s.task = short(prompt, 300);
         s.intent = '';
         s.phase = 'working';
+        s.turnOpen = !isHelper(s);
         s.touched = [];
         s.turnStartedAt = Date.now();
         s.turnTree = isHelper(s) ? undefined : (snapshotTree(s.root) ?? undefined);
@@ -1310,6 +1331,10 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
         if (!gatesOk) continue;
         const key = wsKey(w.dir);
         if (cur && cur.key === key && cur.state !== 'ready') continue; // already judged this exact state
+        if (rec.disagree && wcfg.integrate === 'auto') {
+          map.set(w.name, { workspace: w.name, state: 'needs-you', detail: `${rec.disagree}: look at it, then land it with: zrun integrate ${w.name}`, key, at: Date.now() });
+          continue;
+        }
         if (rec.risk === 'high' && wcfg.integrate === 'auto') {
           map.set(w.name, { workspace: w.name, state: 'needs-you', detail: `high risk (${rec.riskWhy ?? 'sensitive change'}): look at it, then land it with: zrun integrate ${w.name}`, key, at: Date.now() });
           continue;

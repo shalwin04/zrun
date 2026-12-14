@@ -101,9 +101,13 @@ export class Coordinator {
     return true;
   }
 
+  /** Called just before a session is dropped (exit or timeout). */
+  onEnd?: (s: Session) => void;
+
   end(id: string): void {
     const s = this.sessions.get(id);
     if (!s) return;
+    try { this.onEnd?.(s); } catch { /* never block cleanup */ }
     this.byToken.delete(s.token);
     this.sessions.delete(id);
     this.seen.delete(id);
