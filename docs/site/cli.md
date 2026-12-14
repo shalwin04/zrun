@@ -32,6 +32,7 @@ zrun harness [init|check|show]
 zrun task "goal" [--allow g] [--done t] [--max-turns n]
 zrun checkpoints / zrun rewind <id> [--apply]
 zrun init
+zrun gateway serve [--port N] [--host H] [--token T]
 zrun doctor
 zrun uninstall [--project|--all]
 zrun daemon <start|stop|status|run>

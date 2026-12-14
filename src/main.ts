@@ -9,7 +9,7 @@ import { INSTALL_HINT, herdrInstalled, openPane, shellQuote, up } from './integr
 import { startDaemon } from './daemon/server.js';
 import { runHook } from './agents/hooks.js';
 import { runMcp } from './mcp/server.js';
-import { cliEntry, mainRepoOf, projectRoot, socketPath, worktreeRoot } from './core/paths.js';
+import { cliEntry, dataDir, mainRepoOf, projectRoot, socketPath, worktreeRoot } from './core/paths.js';
 import { runAgent } from './agents/run.js';
 import { configKeys, getConfigValue, globalConfigPath, loadConfig, projectConfigPath, setConfig } from './core/config.js';
 import { firstRunSetup, installedAgents, runSetup } from './setup.js';
@@ -70,6 +70,7 @@ const HELP = `zrun: coordinate coding agents on one project
   zrun task "goal" [--allow g] [--done t] [--max-turns n]   scope and budget for the current task
   zrun checkpoints / rewind <id> [--apply]   per-turn snapshots and restore
   zrun init                              show what zrun stores, then create .zrun/ (asks first)
+  zrun gateway serve [--port N] [--host H] [--token T]  reference gateway: shared notes, state and claims over HTTP
   zrun doctor                            check tmux, agents, permissions and leftovers
   zrun uninstall [--project|--all]       remove zrun's blocks; --all also deletes its data
   zrun daemon <start|stop|status|run>    manage the background daemon
@@ -540,6 +541,25 @@ async function main(argv: string[]): Promise<number> {
       }
       fs.mkdirSync(path.join(projectRoot(cwd), '.zrun'), { recursive: true });
       console.log('\ncreated .zrun/. Undo everything with "zrun uninstall --all".');
+      return 0;
+    }
+    case 'gateway': {
+      if (rest[0] !== 'serve') { process.stderr.write('usage: zrun gateway serve [--port N] [--host H] [--token T]\n'); return 1; }
+      const flag = (n: string) => { const i = rest.indexOf(n); return i >= 0 ? rest[i + 1] : undefined; };
+      const host = flag('--host') ?? '127.0.0.1';
+      const supplied = flag('--token') ?? process.env.ZRUN_GATEWAY_TOKEN;
+      const token = supplied ?? (await import('node:crypto')).randomBytes(24).toString('base64url');
+      const { startGateway } = await import('./gateway/server.js');
+      const { FileStore } = await import('./storage/store.js');
+      const { MemoryLeaseStore } = await import('./storage/lease.js');
+      const store = new FileStore(path.join(dataDir(), 'gateway.json'));
+      let g;
+      try { g = await startGateway({ store, leases: new MemoryLeaseStore(), token, host, port: Number(flag('--port') ?? 8787) }); }
+      catch (e) { process.stderr.write(`zrun: ${e instanceof Error ? e.message : String(e)}\n`); return 1; }
+      console.log(`zrun gateway listening on ${g.url}${supplied ? '' : `\ntoken (shown once): ${token}`}\nclients send "Authorization: Bearer <token>". Ctrl-C to stop.`);
+      await new Promise<void>((resolve) => { process.once('SIGINT', resolve); process.once('SIGTERM', resolve); });
+      store.flush();
+      await g.close();
       return 0;
     }
     case 'doctor': {

@@ -25,6 +25,10 @@ export interface Store {
   setBrief(projectId: string, brief: string): void;
 }
 
+/** The same contract for a store behind a network: every call is a promise. */
+export type Async<T> = { [K in keyof T]: T[K] extends (...a: infer A) => infer R ? (...a: A) => Promise<Awaited<R>> : T[K] };
+export type AsyncStore = Async<Store>;
+
 interface ProjectData {
   brief: string;
   notes: Note[];

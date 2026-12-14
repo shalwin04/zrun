@@ -73,6 +73,10 @@
    {
     "slug": "privacy",
     "title": "Privacy and security"
+   },
+   {
+    "slug": "gateway",
+    "title": "Reference gateway"
    }
   ]
  }

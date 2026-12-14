@@ -27,6 +27,8 @@ export interface LeaseStore {
   list(prefix?: string, now?: number): Lease[];
 }
 
+export type AsyncLeaseStore = { [K in keyof LeaseStore]: LeaseStore[K] extends (...a: infer A) => infer R ? (...a: A) => Promise<Awaited<R>> : never };
+
 export class MemoryLeaseStore implements LeaseStore {
   private leases = new Map<string, Lease>();
 
