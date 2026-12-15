@@ -1,8 +1,10 @@
 ---
 title: Reference gateway
-description: Share notes, working state and claims between machines with a small HTTP server.
+description: Share notes, the working state and the project brief between machines with a small HTTP server (experimental).
 ---
 # Reference gateway
+
+This is experimental in the 0.1 beta.
 
 By default zrun is local: one daemon, files on your machine. `zrun gateway serve` runs a small server that holds the three things agents coordinate through, so several daemons (a team, several machines) can share them:
 
@@ -26,7 +28,9 @@ Every request needs `Authorization: Bearer <token>`. The server refuses to liste
 | `GET/PUT /v1/projects/:id/brief` | the project brief |
 | `POST /v1/leases/acquire`, `/renew`, `/release`, `GET /v1/leases/get`, `GET /v1/leases?prefix=` | leases |
 
-The TypeScript client (`GatewayClient` in the package) implements the same store contract the local daemon uses, as promises, and passes the same conformance tests. ## Pointing a daemon at it
+The TypeScript client (`GatewayClient` in the package) implements the same store contract the local daemon uses, as promises, and passes the same conformance tests.
+
+## Pointing a daemon at it
 
 ```bash
 export ZRUN_GATEWAY_URL=http://team-host:8787
