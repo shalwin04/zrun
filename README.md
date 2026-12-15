@@ -3,7 +3,7 @@
 Run several coding agents on one project without them overwriting each other, skipping the checks, or losing context. Local-first: a small daemon on your machine, no account, no cloud.
 
 ```bash
-npm install && npm run build && npm link   # exposes `zrun`
+npm install -g @zlock/zrun@next   # exposes `zrun` (beta)
 cd your-project
 zrun                   # board + agents in a tmux session
 zrun term claude claude  # two builders, each in its own git workspace
@@ -37,6 +37,8 @@ Beta (0.1). Verified on Claude Code with real agents (single and two-builder run
 Node 20 or newer, git, and tmux 3.2+ for the multiplexer. Run `zrun doctor` to check.
 
 ## Development
+
+From a clone: `npm install && npm run build && npm link`.
 
 ```bash
 npm install

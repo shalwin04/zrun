@@ -31,7 +31,6 @@
     "typescript": "^5.7.0"
   },
   "license": "Apache-2.0",
-  "private": true,
   "publishConfig": {
     "access": "public"
   },
@@ -42,5 +41,13 @@
     "multi-agent",
     "harness",
     "git-worktree"
-  ]
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shalwin04/zrun.git"
+  },
+  "bugs": {
+    "url": "https://github.com/shalwin04/zrun/issues"
+  },
+  "homepage": "https://github.com/shalwin04/zrun#readme"
 }
