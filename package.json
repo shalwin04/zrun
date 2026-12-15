@@ -22,7 +22,7 @@
     "build": "tsc && node -e \"require('fs').chmodSync('dist/src/cli.js',0o755)\"",
     "dev": "tsc --watch",
     "lint": "tsc --noEmit",
-    "test": "npm run build && node --test \"dist/test/**/*.test.js\"",
+    "test": "npm run build && node --test $(find dist/test -name '*.test.js' | sort)",
     "clean": "rm -rf dist",
     "prepublishOnly": "npm run build"
   },
