@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Please do not open a public issue. Report privately to the maintainers at **[security contact to be set before release]** with steps to reproduce. We aim to acknowledge within 3 working days.
+Please do not open a public issue. Report privately through GitHub: open the repository's **Security** tab and choose **Report a vulnerability** (private vulnerability reporting), with steps to reproduce. We aim to acknowledge within 3 working days.
 
 ## What zrun protects, and what it does not
 
