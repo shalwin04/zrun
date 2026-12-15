@@ -101,10 +101,17 @@ export class TmuxEngine implements PaneEngine {
     // placeholder is still sitting unsent in the input box.
     sleepMs(Math.min(1500, 250 + Math.floor(text.length / 200)));
     this.tmux(['send-keys', '-t', paneId, 'Enter']);
+    // A short single-line paste leaves no placeholder; some Claude Code versions still drop an early Enter
+    // and leave the text sitting in the input line. Recognise that as: the last "❯" line still holds the text.
+    const lastLine = text.split('\n').filter((l) => l.trim()).pop()?.trim() ?? '';
+    const needle = text.includes('\n') ? '' : lastLine.slice(-30);
     for (let i = 0; i < 3; i++) {
       sleepMs(400);
-      const tail = this.capture(paneId, 12).split('\n').filter((l) => l.trim()).slice(-4).join('\n');
-      if (!/\[Pasted text #\d+/.test(tail)) return;
+      const screen = this.capture(paneId, 20).split('\n').filter((l) => l.trim());
+      const tail = screen.slice(-4).join('\n');
+      const input = [...screen].reverse().find((l) => /^\s*❯/.test(l)) ?? '';
+      const unsent = /\[Pasted text #\d+/.test(tail) || (needle.length >= 8 && input.includes(needle));
+      if (!unsent) return;
       this.tmux(['send-keys', '-t', paneId, 'Enter']);
     }
   }
