@@ -26,6 +26,10 @@ Node 20+, git, and tmux 3.2+ are needed for the full suite. Tests that need a re
 
 Keep them small and focused. Describe what changed and how you tested it (a real-agent run counts for a lot). `npm test` must pass.
 
+## Conduct
+
+Be kind. See [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+
 ## Licensing
 
 By contributing you agree your work is licensed under Apache-2.0, the project license.

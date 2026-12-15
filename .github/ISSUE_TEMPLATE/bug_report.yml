@@ -1,59 +1,69 @@
 name: Bug report
-description: Something in zrun broke or behaved unexpectedly
+description: Something broke or behaved unexpectedly
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for trying the beta. zrun has no telemetry, so reports like this are how we learn what broke.
+        Thanks for trying the zrun beta. zrun has no telemetry, so reports like this are how we learn what broke. Please fill in every field; the `zrun doctor` output answers most first questions.
+  - type: input
+    id: version
+    attributes:
+      label: zrun version
+      description: Output of `zrun --version` (first line).
+      placeholder: zrun 0.1.0-beta.1
+    validations:
+      required: true
   - type: textarea
     id: doctor
     attributes:
-      label: Output of `zrun --version` and `zrun doctor`
-      description: Paste both. This answers most environment questions up front.
+      label: Output of `zrun doctor`
+      description: Paste the whole output, run from the project where it happened.
       render: text
     validations:
       required: true
   - type: dropdown
     id: agent
     attributes:
-      label: Which agent(s)
-      multiple: true
+      label: Agent involved
       options:
         - Claude Code
         - Codex
+        - Both
+        - Not sure
     validations:
       required: true
   - type: input
     id: agent-version
     attributes:
-      label: Agent version(s)
-      description: "From `claude --version` / `codex --version`."
+      label: Agent version
+      description: Output of `claude --version` or `codex --version`.
+      placeholder: 2.1.347 (Claude Code)
     validations:
       required: true
   - type: input
-    id: platform
+    id: env
     attributes:
       label: OS and terminal
-      description: "For example: macOS 15, iTerm2 / Ubuntu 24.04, gnome-terminal."
+      description: For example macOS 15 with iTerm2, or Ubuntu 24.04 with GNOME Terminal. Include your tmux version if you know it.
     validations:
       required: true
   - type: textarea
-    id: what
+    id: did
     attributes:
-      label: What did you do, and what happened?
-      description: The commands you ran, what you expected, and what you saw instead. A screenshot of the board or pane helps.
+      label: What did you do?
+      description: The commands you ran and the order you ran them in. If a board screen or agent pane is involved, say which.
     validations:
       required: true
   - type: textarea
-    id: report
+    id: happened
     attributes:
-      label: Anything from `zrun report` or the run log (optional)
-      render: text
-  - type: checkboxes
-    id: checks
+      label: What happened, and what did you expect?
+      description: Paste error text or attach a screenshot. Remove anything private from it first.
+    validations:
+      required: true
+  - type: textarea
+    id: more
     attributes:
-      label: Before submitting
-      options:
-        - label: I removed secrets (API keys, tokens, private code) from anything I pasted.
-          required: true
+      label: Anything else
+      description: Optional. For a stuck session, `zrun status` and `zrun report 24h` output help. Never paste API keys or tokens.

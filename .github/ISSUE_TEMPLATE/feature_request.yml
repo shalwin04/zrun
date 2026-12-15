@@ -1,31 +1,36 @@
-name: Idea or feature request
-description: A workflow zrun should support, or something it makes harder than it should be
+name: Feature or idea
+description: Tell us about a workflow zrun does not support well
 labels: ["enhancement"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe the work you were trying to do, not the feature you think zrun needs. A solution is welcome at the end, but the workflow is what decides the order of the [roadmap](https://github.com/shalwin04/zrun/blob/main/docs/ROADMAP.md).
   - type: textarea
     id: workflow
     attributes:
-      label: What are you trying to do?
-      description: Describe the workflow or problem first, even if you already have a solution in mind.
+      label: What were you trying to get done?
+      description: The task, how many agents were involved, and what the repository looks like (size, languages, tests).
     validations:
       required: true
   - type: textarea
     id: today
     attributes:
       label: What happens today?
-      description: What you do now, and where it falls short.
+      description: What you did instead, and where it hurt.
     validations:
       required: true
   - type: textarea
     id: idea
     attributes:
-      label: What would you like instead? (optional)
+      label: An idea for how it could work
+      description: Optional.
   - type: dropdown
-    id: agent
+    id: agents
     attributes:
-      label: Which agent(s) does this involve?
+      label: Agents you use
       multiple: true
       options:
         - Claude Code
         - Codex
-        - Another agent or harness
+        - Other

@@ -1,8 +1,11 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Question or "how do I...?"
-    url: https://github.com/shalwin04/zrun/discussions
-    about: Ask in Discussions so others can find the answer.
-  - name: Security vulnerability
+  - name: Question or help setting up
+    url: https://github.com/shalwin04/zrun/discussions/categories/q-a
+    about: Ask in Discussions. Run `zrun doctor` first and include its output.
+  - name: Show your setup
+    url: https://github.com/shalwin04/zrun/discussions/categories/show-your-setup
+    about: Share how you run agents with zrun.
+  - name: Report a security issue
     url: https://github.com/shalwin04/zrun/security/advisories/new
-    about: Please report privately, not in a public issue. See SECURITY.md.
+    about: Report vulnerabilities privately here, not in a public issue.
