@@ -136,7 +136,7 @@ Daemon down: hooks fail open. Crashed agent: leases expire; `zrun release` frees
 | 3 Offered handoff + herdr | stuck/limit/idle offers, optional herdr panes, `zrun up` | built; herdr formats and limit detection unverified |
 | 4 Terminal layer (tmux) | `Pane` abstraction, `zrun term` on tmux (required for first release), output watchers, claim badges, live handoff into a pane, scrollback transcript | built and tested on real tmux 3.2; real agents not yet tried |
 | 4b Roles, spawn and review | session roles, `zrun spawn`, setup and config, per-turn diffs, read-only reviewer, `submit_review`, review modes; same-agent reviewer first, cross-agent after Codex hooks are verified | built and tested with fakes: config and setup; roles and read-only reviewer (pre-edit hook plus Claude `permissions.deny`); `zrun run --role`, `zrun spawn reviewer`; git-tree snapshots and per-turn diffs; `submit_review`, records, strictness filter, builder wake by paste, round cap, size and hourly guards; modes `manual`, `turn` and `commit` (a `git commit` is held until the same diff has an approved or waived review; `commitGate` warn or block; `zrun review skip` waives). Left: `zrun review dismiss`, on-demand reviewer pane, status-bar verdict. Gate limit: it sees only commits run by an agent's shell tool, not the developer's; a git pre-commit hook would cover those. Not yet run with real agents |
-| R. Open-source release | license, README and demo, CI, signed npm release, SECURITY.md, telemetry policy, contribution rules (see Distribution below) | started: Apache-2.0 LICENSE and NOTICE, `zrun init` shows what is stored and asks, `zrun doctor`, `zrun uninstall [--project|--all]`; still to do: real-agent run, README, CONTRIBUTING, SECURITY.md, CI, npm name, git history |
+| R. Open-source release | license, README and demo, CI, signed npm release, SECURITY.md, telemetry policy, contribution rules | started: Apache-2.0 LICENSE and NOTICE, `zrun init` shows what is stored and asks, `zrun doctor`, `zrun uninstall [--project|--all]`; still to do: real-agent run, README, CONTRIBUTING, SECURITY.md, CI, npm name, git history |
 | 5 Hosted mode | `zrun login`, keychain, hosted storage adapter, offline queue, `storage use` | todo |
 | 6 Studio and teams | Studio views for sessions, claims, handoffs; shared projects | todo |
 | 7 Own terminal host | Phases T1 to T3 in docs/TERMINAL.md: control-mode tmux, frozen host protocol, then a headless Rust PTY host with emulator and thin UI behind the same protocol | after the open-source release and real agent runs; tmux stays an adapter |
@@ -310,61 +310,9 @@ Tests live in `test/` as before: config precedence, read-only denial, snapshot d
 ### Later
 Cross-agent reviewer; tester role that runs tests after a turn; planner that splits a task across builders in separate git worktrees; review records as a Studio view in hosted mode.
 
-## Distribution: open source, hosted, Studio and teams (planning)
+## Distribution
 
-### Product tiers
-| Tier | What it is | Who pays |
-|---|---|---|
-| Local (open source) | `zrun` CLI, daemon, hooks, MCP server, tmux layer, handoff, review; file storage on the developer's machine | free |
-| Hosted | the same CLI storing state in ZeroLock cloud: sync across machines, durable handoff, cross-machine claims, audit log | per developer |
-| Studio | web app over hosted data: live board, timelines, reviews, approvals, audit | per seat |
-| Teams | shared projects across developers, roles, org policies, SSO, retention | per seat, plus enterprise |
-
-The line: everything one developer needs on one machine stays free and open. Anything that needs a server, other people, or retained history is paid.
-
-### Open source decisions (decided)
-- **License: Apache-2.0**, in `LICENSE` with a `NOTICE` file. It covers `zrun run` only: the CLI, daemon, hooks, MCP server, tmux layer, handoff, review, and the storage adapter interface. Apache-2.0 gives an explicit patent grant and is acceptable to companies. The ZeroLock name and logo are not licensed (NOTICE says so).
-- **Closed for now:** the ZeroLock gateway, the hosted control plane and Studio stay closed source. The open CLI talks to the gateway only through the storage adapter interface and the public wire protocol, so the open code never contains gateway logic. Revisit opening the gateway later if self-hosting demand or trust requires it.
-- **Contributions:** DCO sign-off (no CLA), CONTRIBUTING.md, issue templates, a public roadmap taken from this document. Because contributions are under Apache-2.0 with no CLA, relicensing later needs contributors' agreement; this is accepted.
-- **Boundary rule:** nothing in this repository may import closed code. The hosted adapter is written against the wire protocol only and can live in this repo as a thin client.
-- **Trust and safety, because hooks run commands on developers' machines:** `zrun init` shows exactly what it will add to agent settings and asks first; SECURITY.md with a disclosure address; npm releases with provenance and signed tags; no telemetry by default (anonymous opt-in usage counts only); transcripts and diffs never leave the machine in local mode.
-- **Naming:** `zrun` on npm, the ZeroLock brand and trademarks need checking before launch; `package.json` stays `"private": true` until the release phase so nothing is published by accident.
-- **Launch material:** a 60-second recording of two agents colliding without zrun and cooperating with it, a quickstart that works in 3 commands, and an honest compatibility table (Claude Code supported, Codex partial, others later).
-
-### Hosted mode
-- The daemon stays local, because hooks must answer in milliseconds. In hosted mode it syncs with the ZeroLock gateway: claims and presence become shared state so two machines see the same claims; working state, notes, review records and approvals are stored durably.
-- Mapping: a fixed set of shards per user and project (`zl-claims`, `zl-state`, `zl-presence`, `zl-notes`, `zl-approvals`), because of the beta shard quota.
-- Offline: the daemon queues writes and works from its local copy; on reconnect, decision-shard conflicts are resolved by the gateway and the local copy is corrected.
-- Authority: inside one machine the local daemon decides immediately; across machines the gateway decides, and the loser is told who holds the claim.
-- Data boundary: claims, labels, paths, working state, review findings (file, line, text) and verdicts may sync. Diffs, code, transcripts and prompts do not leave the machine unless a team turns that on.
-- `zrun login` (browser sign-in, token in the OS keychain), `zrun storage use local|hosted`, and a one-time import of local state.
-
-### Studio
-- **Live board:** sessions, roles, current tasks, claims and who holds what, across every machine in a project.
-- **Timeline:** the lane view over `trace_events` (already designed in zlock-studio).
-- **Reviews:** verdicts and findings per change, rounds, dismissals, and which findings the builder fixed.
-- **Approvals:** a queue for irreversible actions; the approver role can approve from the web or phone.
-- **Handoffs:** when and why work moved between agents or people.
-- **Policies:** set review mode, commit gate and protected paths for a whole organisation; the local daemon fetches and enforces them.
-- **Metrics that justify the price:** collisions prevented, duplicate work avoided, review findings accepted, handoffs completed, idle time at usage limits.
-
-### Teams
-- Shared projects: one developer's agent sees that another developer's agent holds `auth/`, including across machines.
-- Roles reuse Studio's existing set (owner, admin, developer, approver, viewer) mapped to capabilities.
-- A human can be the reviewer: findings entered in Studio arrive in the builder's inbox the same way agent findings do.
-- Org policies override local config where the org says so (for example, commit gate required on `main`).
-- Enterprise: SSO, audit export, data residency, and a self-hosted gateway cell using the Docker setup already in zlock-studio.
-
-### Sequence
-1. Phase R: ship the open-source local product, collect usage and bug reports from developers.
-2. Phase 5 hosted beta for individuals: sync across two machines, using the existing waitlist.
-3. Phase 6a: Studio read-only views (board, timeline, reviews) on hosted data.
-4. Phase 6b: teams, shared projects, roles, policies, approvals.
-5. Enterprise: SSO, self-hosting, retention.
-Each step is gated on real use of the one before it.
-
-### Open questions
-Free limits for hosted (projects, retention); whether review diffs may ever be stored hosted; anonymous telemetry yes or no; what vendors (Anthropic, OpenAI) might ship natively and how zrun stays useful across agents (cross-agent coordination and handoff are the durable value).
+zrun is open source under Apache-2.0 and local-first: no account, no cloud. The storage layer is an interface (`Store`, `LeaseStore`) with a local implementation and a reference gateway (`zrun gateway serve`, experimental) for sharing notes and state between machines.
 
 ## End-to-end test and what it found (December 2026)
 `test/e2e/end-to-end.test.ts` runs the real CLI and daemon under real tmux with a scripted stand-in for Claude Code (`test/e2e/fake-agent.ts`). The stand-in does what Claude Code does with the flags zrun passes: runs the hooks from `--settings` with the same JSON on stdin and honours exit code 2, honours `permissions.deny`, starts the MCP server from `--mcp-config` and calls tools, and takes prompts pasted into its terminal. It covers: both panes registering with their roles, announce and edit hooks, the Stop hook asking for working state, a review packet pasted into the reviewer pane, the reviewer's edit refused (by the hook, and by settings), `submit_review` findings (blocker sent, nit held), the idle builder woken by paste, the commit gate blocking an unfixed change, a fix being reviewed and approved, and the commit then passing.

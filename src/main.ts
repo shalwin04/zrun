@@ -70,7 +70,7 @@ const HELP = `zrun: coordinate coding agents on one project
   zrun task "goal" [--allow g] [--done t] [--max-turns n]   scope and budget for the current task
   zrun checkpoints / rewind <id> [--apply]   per-turn snapshots and restore
   zrun init                              show what zrun stores, then create .zrun/ (asks first)
-  zrun gateway serve [--port N] [--host H] [--token T]  reference gateway: shared notes, state and claims over HTTP
+  zrun gateway serve [--port N] [--host H] [--token T]  experimental reference gateway: shared notes, brief and state over HTTP
   zrun doctor                            check tmux, agents, permissions and leftovers
   zrun uninstall [--project|--all]       remove zrun's blocks; --all also deletes its data
   zrun daemon <start|stop|status|run>    manage the background daemon
