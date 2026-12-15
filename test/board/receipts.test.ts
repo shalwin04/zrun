@@ -130,3 +130,19 @@ test('announce holds only a few files, briefly: a long "might touch" list does n
     await d.close();
   }
 });
+
+test('risk shows on the receipt and on the builder row for medium and high, and stays quiet for low', () => {
+  const agent: any = { id: 's1', label: 'claude#aaaa', agent: 'claude', role: 'builder', phase: 'idle', task: 't', waiting: false, limit: false, turn: 1, gate: { tries: 0, gaveUp: false, failed: [] }, reviewRound: 0, files: [], held: 0, idleSec: 5 };
+  const draw = (risk?: 'low' | 'medium' | 'high') => {
+    const s = st([rec({ risk })]);
+    s.agents = [agent];
+    const board = renderScreen(s, initialView(), [], { cols: 120, rows: 30 }, false).join('\n');
+    const recs = renderScreen(s, { ...initialView(), tab: 'receipts' }, [], { cols: 120, rows: 30 }, false).join('\n');
+    return { board, recs };
+  };
+  assert.match(draw('high').board, /risk high/);
+  assert.match(draw('high').recs, /risk:high/);
+  assert.match(draw('medium').board, /risk medium/);
+  assert.doesNotMatch(draw('low').board, /risk/);
+  assert.doesNotMatch(draw(undefined).recs, /risk:/);
+});

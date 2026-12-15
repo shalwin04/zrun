@@ -18,7 +18,7 @@ function age(sec: number): string {
   return `${Math.round(sec / 3600)}h`;
 }
 
-function agentLine(a: BoardAgent): string {
+function agentLine(a: BoardAgent, risk?: 'low' | 'medium' | 'high'): string {
   const state = a.waiting ? 'waiting' : a.limit ? 'LIMIT' : a.phase === 'working' ? `working ${age(a.idleSec)}` : `idle ${age(a.idleSec)}`;
   const bits = [state];
   if (a.role === 'builder') {
@@ -26,6 +26,7 @@ function agentLine(a: BoardAgent): string {
     bits.push(a.maxTurns ? `turn ${a.turn}/${a.maxTurns}` : `turn ${a.turn}`);
     bits.push(a.gate.gaveUp ? 'gate FAILED' : a.gate.tries ? `gate retry ${a.gate.tries}` : 'gate ok');
     if (a.reviewRound) bits.push(`review r${a.reviewRound}`);
+    if (risk === 'high' || risk === 'medium') bits.push(`risk ${risk}`);
     if (a.held) bits.push(`${a.held} file${a.held > 1 ? 's' : ''}`);
   } else bits.push(a.role);
   return bits.join(' · ');
@@ -153,7 +154,7 @@ export function renderScreen(state: BoardState, v: ViewState, files: FileRow[], 
     left.push(section('AGENTS', state.agents.length, LW));
     if (!state.agents.length) left.push(dim('  none yet. Start one: zrun run claude'));
     for (const a of state.agents) {
-      left.push(`${mark(i++)}   ${b(a.label)}  ${clip(agentLine(a), LW - a.label.length - 8)}`);
+      left.push(`${mark(i++)}   ${b(a.label)}  ${clip(agentLine(a, state.receipts.find((r) => r.builder === a.label)?.risk), LW - a.label.length - 8)}`);
       if (a.task) left.push(dim(`        ${clip(a.task, LW - 10)}`));
     }
     right.push(section('FILES HELD', state.claims.length || null, RW));
@@ -188,7 +189,7 @@ export function renderScreen(state: BoardState, v: ViewState, files: FileRow[], 
     state.receipts.forEach((r, i) => {
       const t = new Date(r.at).toTimeString().slice(0, 5);
       const dot = r.seen ? ' ' : cyan('●');
-      const line = `${dot} ${t} ${r.builder} ${clip(r.task || 'turn', 28)}  ${r.files.length} file${r.files.length === 1 ? '' : 's'} +${r.lines}  ${pill('checks', r.checks)} ${pill('tests', r.tests)} ${pill('review', r.review)}${r.tokens ? dim(`  ${fmtTokens(r.tokens)} tok${r.helperTokens ? ` +${fmtTokens(r.helperTokens)}` : ''}`) : ''}`;
+      const line = `${dot} ${t} ${r.builder} ${clip(r.task || 'turn', 28)}  ${r.files.length} file${r.files.length === 1 ? '' : 's'} +${r.lines}  ${pill('checks', r.checks)} ${pill('tests', r.tests)} ${pill('review', r.review)}${r.risk === 'high' ? ' ' + red('risk:high') : r.risk === 'medium' ? ' ' + yel('risk:medium') : ''}${r.tokens ? dim(`  ${fmtTokens(r.tokens)} tok${r.helperTokens ? ` +${fmtTokens(r.helperTokens)}` : ''}`) : ''}`;
       out.push(`${i === v.recSel ? cyan('›') : ' '} ${clip(line, W - 2)}`);
     });
     const cur = state.receipts[Math.min(v.recSel, Math.max(0, state.receipts.length - 1))];

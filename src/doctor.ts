@@ -14,6 +14,20 @@ export interface Check {
   detail: string;
 }
 
+/** Oldest Claude Code we have tested; older ones can drop a prompt pasted into a pane. */
+export const MIN_CLAUDE = [2, 1, 345] as const;
+
+/** The first x.y.z in a version string, or null. */
+export function parseVersion(text: string): number[] | null {
+  const m = text.match(/(\d+)\.(\d+)\.(\d+)/);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+export function olderThan(v: number[], min: readonly number[]): boolean {
+  for (let i = 0; i < 3; i++) if (v[i] !== min[i]) return (v[i] ?? 0) < (min[i] ?? 0);
+  return false;
+}
+
 function run(cmd: string, args: string[]): { ok: boolean; out: string } {
   const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: 5000 });
   return { ok: r.status === 0, out: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim() };
@@ -64,10 +78,21 @@ export async function doctor(cwd: string): Promise<Check[]> {
   else {
     const help = run('claude', ['--help']).out;
     const missing = ['--settings', '--mcp-config', '--append-system-prompt'].filter((f) => !help.includes(f));
-    add('claude', missing.length ? 'fail' : 'ok', missing.length ? `${claude.out}: lacks ${missing.join(', ')}` : `${claude.out} (supports the flags zrun uses)`);
+    const ver = parseVersion(claude.out);
+    const old = ver !== null && olderThan(ver, MIN_CLAUDE);
+    const minText = MIN_CLAUDE.join('.');
+    add(
+      'claude',
+      missing.length ? 'fail' : old ? 'warn' : 'ok',
+      missing.length
+        ? `${claude.out}: lacks ${missing.join(', ')}`
+        : old
+          ? `${claude.out}: older than ${minText}, which zrun is tested with; older versions may drop pasted prompts. Update Claude Code.`
+          : `${claude.out} (supports the flags zrun uses)`,
+    );
   }
   const codex = run('codex', ['--version']);
-  add('codex', codex.ok ? 'warn' : 'warn', codex.ok ? `${codex.out}: hooks, MCP tools and handoff (trust the zrun hooks once with /hooks)` : 'not found on PATH');
+  add('codex', codex.ok ? 'ok' : 'warn', codex.ok ? `${codex.out}: hooks, MCP tools and handoff (trust the zrun hooks once with /hooks)` : 'not found on PATH');
 
   const dir = dataDir();
   const mode = fs.statSync(dir).mode & 0o077;

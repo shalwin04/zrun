@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { setConfig } from '../../src/core/config.js';
-import { doctor, removeStaleBlocks, renderChecks, staleBlocks } from '../../src/doctor.js';
+import { doctor, MIN_CLAUDE, olderThan, parseVersion, removeStaleBlocks, renderChecks, staleBlocks } from '../../src/doctor.js';
 import { upsertBlock } from '../../src/handoff/managed-block.js';
 import { footprint, uninstall } from '../../src/uninstall.js';
 
@@ -76,4 +76,38 @@ test('doctor reports the environment and flags a leftover block', async () => {
   assert.equal(by('review').status, 'ok');
   assert.match(renderChecks(checks), /instruction files/);
   fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('version compare: parse the first x.y.z, older means below the minimum', () => {
+  assert.deepEqual(parseVersion('2.1.23 (Claude Code)'), [2, 1, 23]);
+  assert.equal(parseVersion('no version'), null);
+  assert.equal(olderThan([2, 1, 23], MIN_CLAUDE), true);
+  assert.equal(olderThan([2, 1, 345], MIN_CLAUDE), false);
+  assert.equal(olderThan([2, 2, 0], MIN_CLAUDE), false);
+  assert.equal(olderThan([1, 9, 999], MIN_CLAUDE), true);
+});
+
+test('doctor: an old Claude Code warns, a current one and an installed Codex are ok', async () => {
+  const { tmp, proj } = sandbox();
+  const bin = path.join(tmp, 'bin');
+  fs.mkdirSync(bin);
+  const fake = (name: string, version: string) => {
+    fs.writeFileSync(path.join(bin, name), `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "${version}"; else echo "--settings --mcp-config --append-system-prompt"; fi\n`, { mode: 0o755 });
+  };
+  const savedPath = process.env.PATH;
+  try {
+    process.env.PATH = `${bin}:${savedPath}`;
+    fake('claude', '2.1.23 (Claude Code)');
+    fake('codex', 'codex-cli 0.1.0');
+    let checks = await doctor(proj);
+    assert.equal(checks.find((c) => c.name === 'claude')!.status, 'warn');
+    assert.match(checks.find((c) => c.name === 'claude')!.detail, /older than 2\.1\.345/);
+    assert.equal(checks.find((c) => c.name === 'codex')!.status, 'ok');
+    fake('claude', '2.1.347 (Claude Code)');
+    checks = await doctor(proj);
+    assert.equal(checks.find((c) => c.name === 'claude')!.status, 'ok');
+  } finally {
+    process.env.PATH = savedPath;
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
