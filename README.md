@@ -34,6 +34,10 @@ Design notes: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/UX.md](docs/UX
 
 Beta (0.1). Verified on Claude Code with real agents (single and two-builder runs). Codex builders work through hooks and MCP tools (trust the zrun hooks once in Codex's `/hooks`); this path is newer and less tested. `zrun gateway serve` for sharing notes between machines is experimental, and file claims are not shared yet. Cost figures are estimates. zrun is not a sandbox (see [docs/site/sandbox.md](docs/site/sandbox.md)).
 
+## Roadmap
+
+Next: claims shared across machines, Codex hardening, a single-file binary. Later: an optional agent harness of its own (`zrun agent`). See [docs/ROADMAP.md](docs/ROADMAP.md).
+
 ## Requirements
 
 Node 20 or newer, git, and tmux 3.2+ for the multiplexer. Run `zrun doctor` to check.
