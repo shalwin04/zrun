@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or "how do I...?"
+    url: https://github.com/shalwin04/zrun/discussions
+    about: Ask in Discussions so others can find the answer.
+  - name: Security vulnerability
+    url: https://github.com/shalwin04/zrun/security/advisories/new
+    about: Please report privately, not in a public issue. See SECURITY.md.

@@ -1,0 +1,59 @@
+name: Bug report
+description: Something in zrun broke or behaved unexpectedly
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying the beta. zrun has no telemetry, so reports like this are how we learn what broke.
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `zrun --version` and `zrun doctor`
+      description: Paste both. This answers most environment questions up front.
+      render: text
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Which agent(s)
+      multiple: true
+      options:
+        - Claude Code
+        - Codex
+    validations:
+      required: true
+  - type: input
+    id: agent-version
+    attributes:
+      label: Agent version(s)
+      description: "From `claude --version` / `codex --version`."
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: OS and terminal
+      description: "For example: macOS 15, iTerm2 / Ubuntu 24.04, gnome-terminal."
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you do, and what happened?
+      description: The commands you ran, what you expected, and what you saw instead. A screenshot of the board or pane helps.
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Anything from `zrun report` or the run log (optional)
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before submitting
+      options:
+        - label: I removed secrets (API keys, tokens, private code) from anything I pasted.
+          required: true
