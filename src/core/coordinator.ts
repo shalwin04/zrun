@@ -76,6 +76,8 @@ export class Coordinator {
     private opts: Options = DEFAULTS,
     /** Where claims live. Local by default; a shared lease store makes them visible to other machines. */
     readonly leases: LeaseStore = new MemoryLeaseStore(),
+    /** `site` names this machine; `project` is the name machines agree on (claims are shared under it). */
+    private ns: { project?: string; site: string } = { site: 'local' },
   ) {}
 
   // ---- sessions -----------------------------------------------------------
@@ -132,13 +134,17 @@ export class Coordinator {
    * claim carries (label, intent, auto) rides in the lease's data.
    */
   private claimKey(c: Pick<Claim, 'projectId' | 'workspace' | 'pattern'>, human = false): string {
-    return `${human ? 'hold' : 'claim'}/${encodeURIComponent(c.projectId)}/${encodeURIComponent(c.workspace ?? '')}/${c.pattern}`;
+    const project = human ? c.projectId : (this.ns.project ?? c.projectId);
+    return `${human ? 'hold' : 'claim'}/${encodeURIComponent(project)}/${human ? '' : encodeURIComponent(this.ns.site) + '/'}${encodeURIComponent(c.workspace ?? '')}/${c.pattern}`;
   }
 
-  private toClaim(l: { owner: string; expiresAt: number; data?: string }): Claim | null {
+  private toClaim(l: { owner: string; expiresAt: number; data?: string }, projectId?: string): Claim | null {
     try {
       const d = JSON.parse(l.data ?? '') as Omit<Claim, 'owner' | 'expiresAt'>;
-      return { ...d, owner: l.owner, expiresAt: l.expiresAt };
+      const site = d.site ?? this.ns.site;
+      if (site === this.ns.site) return { ...d, site, owner: l.owner, expiresAt: l.expiresAt };
+      // another machine's claim: its own workspace names mean nothing here, so it can never block an edit; it is shown and warned about
+      return { ...d, site, owner: l.owner, expiresAt: l.expiresAt, projectId: projectId ?? d.projectId, workspace: `${site}:${d.workspace ?? ''}`, ownerLabel: `${d.ownerLabel} on ${site}` };
     } catch {
       return null;
     }
@@ -146,17 +152,25 @@ export class Coordinator {
 
   private payload(c: Claim): string {
     const { owner: _o, expiresAt: _e, ...rest } = c;
-    return JSON.stringify(rest);
+    return JSON.stringify({ ...rest, site: this.ns.site });
+  }
+
+  private isRemote(c: Claim): boolean {
+    return (c.site ?? this.ns.site) !== this.ns.site;
   }
 
   private entries(projectId?: string): { key: string; claim: Claim }[] {
     const t = this.now();
-    const prefixes = projectId ? [`claim/${encodeURIComponent(projectId)}/`, `hold/${encodeURIComponent(projectId)}/`] : ['claim/', 'hold/'];
+    const enc = (x: string) => encodeURIComponent(x);
+    const prefixes = [projectId ? `hold/${enc(projectId)}/` : 'hold/'];
+    prefixes.push(this.ns.project ? `claim/${enc(this.ns.project)}/` : projectId ? `claim/${enc(projectId)}/` : 'claim/');
     const out: { key: string; claim: Claim }[] = [];
     for (const pre of prefixes) {
       for (const l of this.leases.list(pre, t)) {
-        const claim = this.toClaim(l);
-        if (claim) out.push({ key: l.key, claim });
+        const claim = this.toClaim(l, projectId);
+        if (!claim) continue;
+        if (projectId && !this.isRemote(claim) && claim.projectId !== projectId) continue; // shared prefix, another local project
+        out.push({ key: l.key, claim });
       }
     }
     return out;
@@ -164,7 +178,7 @@ export class Coordinator {
 
   private dropWhere(pred: (c: Claim) => boolean, projectId?: string): number {
     let n = 0;
-    for (const e of this.entries(projectId)) if (pred(e.claim) && this.leases.release(e.key, e.claim.owner)) n++;
+    for (const e of this.entries(projectId)) if (!this.isRemote(e.claim) && pred(e.claim) && this.leases.release(e.key, e.claim.owner)) n++;
     return n;
   }
 

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import net from 'node:net';
 import path from 'node:path';
-import { Coordinator, sessionLabel } from '../core/coordinator.js';
+import { Coordinator, DEFAULTS, patternMatches, sessionLabel } from '../core/coordinator.js';
 import { loadConfig, type Config } from '../core/config.js';
 import { isGitCommit, normalizeFindings, passesStrictness, renderFindings, shouldReview, type ReviewRecord } from '../review/policy.js';
 import { renderPacket, turnHash } from '../review/packet.js';
@@ -33,6 +33,9 @@ import { renderHandoff } from '../handoff/brief.js';
 import { liveState } from '../handoff/live.js';
 import { FileStore, MemoryStore, type Store } from '../storage/store.js';
 import { SyncedStore } from '../storage/synced.js';
+import { SyncedLeaseStore } from '../storage/synced-lease.js';
+import { MemoryLeaseStore } from '../storage/lease.js';
+import os from 'node:os';
 import { GatewayClient } from '../gateway/client.js';
 import type { Session } from '../core/types.js';
 
@@ -90,7 +93,19 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
     if (!shared) process.stderr.write('zrun: ZRUN_GATEWAY_URL is set without ZRUN_GATEWAY_PROJECT: project ids differ between machines, so nothing will be shared. Set the same project name on each.\n');
     return synced;
   })();
-  const co = new Coordinator(store);
+  // With a gateway and a shared project name, claims are shared too: other machines' claims are shown and warned about, never enforced.
+  const site = process.env.ZRUN_SITE ?? `${os.userInfo().username}@${os.hostname()}`;
+  const gatewayProject = synced ? process.env.ZRUN_GATEWAY_PROJECT : undefined;
+  let syncedLeases: SyncedLeaseStore | undefined;
+  if (synced && gatewayProject) {
+    let leaseWarned = false;
+    syncedLeases = new SyncedLeaseStore(new MemoryLeaseStore(), new GatewayClient(process.env.ZRUN_GATEWAY_URL!, process.env.ZRUN_GATEWAY_TOKEN), {
+      prefix: `claim/${encodeURIComponent(gatewayProject)}/`,
+      skip: (l) => { try { return (JSON.parse(l.data ?? '') as { site?: string }).site === site; } catch { return false; } },
+      onError: (e) => { if (!leaseWarned) { leaseWarned = true; process.stderr.write(`zrun: shared claims: gateway not reachable (${e instanceof Error ? e.message : String(e)}); claims stay local and retry\n`); } },
+    });
+  }
+  const co = new Coordinator(store, () => Date.now(), DEFAULTS, syncedLeases, { project: gatewayProject, site });
   // a builder that disappears mid-turn was stopped by the developer (closed the pane, quit): record it
   co.onEnd = (x) => { if (x.turnOpen && x.role !== 'reviewer' && x.role !== 'tester') logEvent(x.projectId, { kind: 'interrupted', label: sessionLabel(x), why: 'exit' }); };
   /** While zrun itself lands a workspace, the files that change in the main checkout are not the developer's edits. */
@@ -878,6 +893,14 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
           break;
         }
       }
+      if (!warning && !isHelper(s)) {
+        // another machine's claim on a file announced here: nothing blocks it, but it will conflict when the work comes together
+        const mine = (files as string[]).map((f) => f.replace(/^\.\//, ''));
+        const theirs = co.activeClaims(s.projectId).find((c) => c.site && c.site !== site && mine.some((f) => patternMatches(c.pattern, f)));
+        if (theirs) {
+          warning = `zrun: ${theirs.ownerLabel} is working on ${theirs.pattern}${theirs.intent ? ` ("${short(theirs.intent, 100)}")` : ''}. It is on another machine, so nothing blocks you, but both edits would conflict when they come together. Agree with them first (post_note), or work on something else.`;
+        }
+      }
       return warning ? { ok: true, warning } : { ok: true };
     },
     /** Text injected when the developer submits a prompt: who else is here and what they are doing. */
@@ -1476,7 +1499,7 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
     }
   }, opts.monitorMs ?? 3000);
   monitorTimer.unref();
-  const syncTimer = synced ? setInterval(() => void synced!.sync().catch(() => {}), 3000) : null;
+  const syncTimer = synced ? setInterval(() => { void synced!.sync().catch(() => {}); void syncedLeases?.sync().catch(() => {}); }, 3000) : null;
   syncTimer?.unref();
 
   return {
@@ -1489,6 +1512,7 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
       for (const w of watchers.values()) w.close();
       watchers.clear();
       if (synced) await synced.flush().catch(() => {});
+      if (syncedLeases) await syncedLeases.flush().catch(() => {});
       if (baseStore instanceof FileStore) baseStore.flush();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       if (process.platform !== 'win32') fs.rmSync(socket, { force: true });
