@@ -9,7 +9,7 @@ import { INSTALL_HINT, herdrInstalled, openPane, shellQuote, up } from './integr
 import { startDaemon } from './daemon/server.js';
 import { runHook } from './agents/hooks.js';
 import { runMcp } from './mcp/server.js';
-import { cliEntry, dataDir, mainRepoOf, projectRoot, socketPath, worktreeRoot } from './core/paths.js';
+import { cliEntry, isBinary, selfCommand, dataDir, mainRepoOf, projectRoot, socketPath, worktreeRoot } from './core/paths.js';
 import { runAgent } from './agents/run.js';
 import { configKeys, getConfigValue, globalConfigPath, loadConfig, projectConfigPath, setConfig } from './core/config.js';
 import { firstRunSetup, installedAgents, runSetup } from './setup.js';
@@ -20,6 +20,7 @@ import { fmtTokens } from './core/usage.js';
 import { createWorkspace, currentBranch, integrate, listWorkspaces, pruneWorkspaces, removeWorkspace, syncWorkspace } from './workspace/workspace.js';
 import { runHarnessCommand } from './harness/cli.js';
 import { runBoard } from './board/tui.js';
+import { version } from './version.js';
 import { applyAutonomy, autonomyFor, nearestAutonomy, AUTONOMY_LEVELS, type Autonomy } from './core/autonomy.js';
 import type { Receipt } from './board/types.js';
 import { readEvents } from './runlog/log.js';
@@ -225,7 +226,7 @@ async function main(argv: string[]): Promise<number> {
         }
       }
       if (rest.includes('--pane')) {
-        const cmd = `cd ${shellQuote(cwd)} && ${shellQuote(process.execPath)} ${shellQuote(cliEntry())} handoff ${target}`;
+        const cmd = `cd ${shellQuote(cwd)} && ${selfCommand(shellQuote)} handoff ${target}`;
         if (openPane(cmd)) return 0;
         process.stderr.write('zrun: not inside herdr (or herdr refused); running here instead\n');
       }
@@ -259,7 +260,7 @@ async function main(argv: string[]): Promise<number> {
         return 1;
       }
       await ensureDaemon();
-      const zrun = `${shellQuote(process.execPath)} ${shellQuote(cliEntry())}`;
+      const zrun = selfCommand(shellQuote);
       try {
         const panes = up({ cwd, label: `zrun:${path.basename(cwd)}`, agents, zrun });
         console.log(`started ${panes.length} panes in a herdr workspace. Run "herdr" to attach if it is not open.`);
@@ -384,8 +385,8 @@ async function main(argv: string[]): Promise<number> {
     case 'version':
     case '--version':
     case '-v': {
-      const pkg = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
-      console.log(`zrun ${pkg.version}\nbuilt ${new Date(fs.statSync(cliEntry()).mtimeMs).toISOString()}\nrunning from ${cliEntry()}`);
+      const exe = isBinary() ? process.execPath : cliEntry();
+      console.log(`zrun ${version()}\nbuilt ${new Date(fs.statSync(exe).mtimeMs).toISOString()}\nrunning from ${exe}${isBinary() ? ' (single-file binary)' : ''}`);
       return 0;
     }
     case 'tester': {
@@ -643,8 +644,7 @@ async function main(argv: string[]): Promise<number> {
     case '--version':
     case '-v':
     case 'version': {
-      const pkg = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
-      console.log(pkg.version);
+      console.log(version());
       return 0;
     }
     default: {

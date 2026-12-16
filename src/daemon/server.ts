@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import net from 'node:net';
 import path from 'node:path';
 import { Coordinator, DEFAULTS, patternMatches, sessionLabel } from '../core/coordinator.js';
@@ -23,7 +22,7 @@ import { readUsage, transcriptSize, totalTokens, type TurnUsage } from '../core/
 import { currentAutonomy, nearestAutonomy } from '../core/autonomy.js';
 import { notifyOS } from '../core/notify.js';
 import { diffBetween, snapshotTree } from '../review/snapshot.js';
-import { cliEntry, dataDir, mainRepoOf, projectIdFor, projectRoot, socketPath, worktreeRoot } from '../core/paths.js';
+import { buildStamp, selfArgv, selfCommand, dataDir, mainRepoOf, projectIdFor, projectRoot, socketPath, worktreeRoot } from '../core/paths.js';
 import { renderState, validateState } from '../core/state.js';
 import { evaluateOffer, looksLikeLimit } from '../core/offers.js';
 import { TermMonitor } from '../term/monitor.js';
@@ -66,7 +65,7 @@ function str(p: Params, key: string, required = true): string {
 /** Identifies the code this daemon runs: the modification time of this file. A CLI newer than its daemon can tell it is stale. */
 export function serverBuild(): number {
   try {
-    return Math.floor(fs.statSync(fileURLToPath(import.meta.url)).mtimeMs);
+    return buildStamp();
   } catch {
     return 0;
   }
@@ -313,7 +312,7 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
         session: '',
         from: from.id,
         cwd: builder.root,
-        command: `${q(process.execPath)} ${q(cliEntry())} run --role ${role} claude`, // helpers are Claude, whatever the builder is (a Codex change gets a second opinion from another model family)
+        command: `${selfCommand(q)} run --role ${role} claude`, // helpers are Claude, whatever the builder is (a Codex change gets a second opinion from another model family)
         split: sibling ? 'down' : 'left',
         detached: true,
       });
@@ -1385,7 +1384,7 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
         integBusy.add(pid);
         landingQuiet.set(pid, Infinity);
         map.set(w.name, { workspace: w.name, state: 'merging', detail: 'merging and checking the result', key, at: Date.now() });
-        execFile(process.execPath, [cliEntry(), 'integrate', w.name, '--commit', '--auto', '--json'], { cwd: main, timeout: 600_000, maxBuffer: 8_000_000 }, (_err, stdout) => {
+        execFile(selfArgv()[0], [...selfArgv()[1], 'integrate', w.name, '--commit', '--auto', '--json'], { cwd: main, timeout: 600_000, maxBuffer: 8_000_000 }, (_err, stdout) => {
           integBusy.delete(pid);
           landingQuiet.set(pid, Date.now() + 3000); // the watcher is debounced: let its last events pass
           let r: { ok?: boolean; mergedCommit?: string; needsHuman?: string[]; failedChecks?: string[]; conflicts?: string[]; steps?: string[]; base?: string } = {};

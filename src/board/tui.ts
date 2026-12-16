@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { projectRoot, cliEntry } from '../core/paths.js';
+import { projectRoot, selfArgv } from '../core/paths.js';
 import { applyRewind, listCheckpoints, planRewind } from '../harness/checkpoint.js';
 import { call, ensureDaemon } from '../daemon/client.js';
 import path from 'node:path';
@@ -86,7 +86,8 @@ export async function runBoard(cwd: string, opts: { view?: 'board' | 'files' } =
         }
       } else if (action.type === 'cli') {
         // run the same command the developer would type, and show what it says
-        const r = spawnSync(process.execPath, [cliEntry(), ...action.args], { cwd: state.root, encoding: 'utf8', timeout: 120_000 });
+        const [self, selfArgs] = selfArgv();
+        const r = spawnSync(self, [...selfArgs, ...action.args], { cwd: state.root, encoding: 'utf8', timeout: 120_000 });
         const text = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim().split('\n');
         view = text.length > 1 ? { ...view, mode: 'output', output: [`zrun ${action.args.join(' ')}`, '', ...text], message: '' } : { ...view, message: text[0] || (r.status === 0 ? `${action.label}: done` : `${action.label}: failed`) };
         await refresh();

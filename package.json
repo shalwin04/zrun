@@ -24,11 +24,14 @@
     "lint": "tsc --noEmit",
     "test": "npm run build && node --test $(find dist/test -name '*.test.js' | sort)",
     "clean": "rm -rf dist",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build",
+    "build:binary": "npm run build && node scripts/build-binary.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
-    "typescript": "^5.7.0"
+    "typescript": "^5.7.0",
+    "esbuild": "^0.25.0",
+    "postject": "^1.0.0-alpha.6"
   },
   "license": "Apache-2.0",
   "publishConfig": {

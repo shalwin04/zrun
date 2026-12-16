@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { loadConfig } from '../core/config.js';
 import { hasCommits, listWorkspaces } from '../workspace/workspace.js';
-import { cliEntry, projectIdFor, projectRoot, tmuxSocket } from '../core/paths.js';
+import { selfCommand, projectIdFor, projectRoot, tmuxSocket } from '../core/paths.js';
 import { ensureDaemon } from '../daemon/client.js';
 import type { PaneEngine } from './pane.js';
 import { TMUX_INSTALL_HINT, TmuxEngine } from './tmux.js';
@@ -15,11 +15,11 @@ export function termSessionName(cwd: string): string {
 }
 
 export function agentCommand(agent: string, extra = ''): string {
-  return `${q(process.execPath)} ${q(cliEntry())} ${extra}${agent}`.trim();
+  return `${selfCommand(q)} ${extra}${agent}`.trim();
 }
 
 export function boardCommand(): string {
-  return `${q(process.execPath)} ${q(cliEntry())} board`;
+  return `${selfCommand(q)} board`;
 }
 
 export function defaultEngine(): TmuxEngine {
