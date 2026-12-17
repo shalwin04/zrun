@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.2.0-beta.1
+## 0.2.0
+
+First release published as stable (the `latest` tag). Still 0.x: the CLI, config keys and `.zrun/` file formats can change between minor versions, Codex support is newer than Claude Code's, and the gateway is experimental.
 
 - **Claims across machines.** File claims are now leases. With the reference gateway configured (`ZRUN_GATEWAY_URL`, `ZRUN_GATEWAY_PROJECT`), other machines' claims show on the board labelled with the machine (`ZRUN_SITE`, default `user@hostname`) and announcing intent on an overlapping file warns. Cross-machine claims are presence, not locks: each machine has its own checkout, and conflicts are resolved at landing.
 - **Single-file binary.** `npm run build:binary` builds a self-contained executable (Node single-executable application); a tag-triggered release workflow builds binaries for macOS and Linux with npm provenance. Every place zrun starts itself goes through one helper, so it works as a script or as a binary.

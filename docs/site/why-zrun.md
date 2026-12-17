@@ -56,4 +56,4 @@ Claude Code has worktrees, subagents and agent teams. Those are within one vendo
 
 The agent loop stays yours to choose. We plan to make it cheaper to run helpers (headless reviewers and testers), to talk to agents over their own protocols rather than only terminal hooks, and later to offer an optional zrun-owned loop for cheap helper models. See the [roadmap](/docs/roadmap).
 
-zrun is in beta. Comparisons here reflect public descriptions of other projects at the time of writing; check their own docs for current details.
+zrun is pre-1.0. Comparisons here reflect public descriptions of other projects at the time of writing; check their own docs for current details.

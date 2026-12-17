@@ -5,7 +5,7 @@
 Run several coding agents on one project without them overwriting each other, skipping the checks, or losing context. Local-first: a small daemon on your machine, no account, no cloud.
 
 ```bash
-npm install -g @zlock/zrun@next   # exposes `zrun` (beta)
+npm install -g @zlock/zrun   # exposes `zrun`
 cd your-project
 zrun                   # board + agents in a tmux session
 zrun term claude claude  # two builders, each in its own git workspace
@@ -32,7 +32,7 @@ Design notes: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/UX.md](docs/UX
 
 ## Status
 
-Beta (0.2). Verified on Claude Code with real agents (single and two-builder runs). Codex builders work through hooks and MCP tools (trust the zrun hooks once in Codex's `/hooks`); this path is newer and less tested. `zrun gateway serve` for sharing notes, state and file-claim presence between machines is experimental (claims across machines show and warn, they do not lock). Cost figures are estimates. zrun is not a sandbox (see [docs/site/sandbox.md](docs/site/sandbox.md)).
+Early release (0.2): pre-1.0, so commands, config keys and file formats may change. Verified on Claude Code with real agents (single and two-builder runs). Codex builders work through hooks and MCP tools (trust the zrun hooks once in Codex's `/hooks`); this path is newer and less tested. `zrun gateway serve` for sharing notes, state and file-claim presence between machines is experimental (claims across machines show and warn, they do not lock). Cost figures are estimates. zrun is not a sandbox (see [docs/site/sandbox.md](docs/site/sandbox.md)).
 
 ## Roadmap
 

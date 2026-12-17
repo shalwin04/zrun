@@ -4,7 +4,7 @@ description: Share notes, the working state, the project brief and claims betwee
 ---
 # Reference gateway
 
-This is experimental in the 0.1 beta.
+This is experimental in 0.2.
 
 By default zrun is local: one daemon, files on your machine. `zrun gateway serve` runs a small server that holds the three things agents coordinate through, so several daemons (a team, several machines) can share them:
 

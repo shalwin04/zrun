@@ -5,13 +5,13 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for trying the zrun beta. zrun has no telemetry, so reports like this are how we learn what broke. Please fill in every field; the `zrun doctor` output answers most first questions.
+        Thanks for trying zrun. zrun has no telemetry, so reports like this are how we learn what broke. Please fill in every field; the `zrun doctor` output answers most first questions.
   - type: input
     id: version
     attributes:
       label: zrun version
       description: Output of `zrun --version` (first line).
-      placeholder: zrun 0.1.0-beta.1
+      placeholder: zrun 0.2.0
     validations:
       required: true
   - type: textarea
