@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0-beta.1
+
+- **Claims across machines.** File claims are now leases. With the reference gateway configured (`ZRUN_GATEWAY_URL`, `ZRUN_GATEWAY_PROJECT`), other machines' claims show on the board labelled with the machine (`ZRUN_SITE`, default `user@hostname`) and announcing intent on an overlapping file warns. Cross-machine claims are presence, not locks: each machine has its own checkout, and conflicts are resolved at landing.
+- **Single-file binary.** `npm run build:binary` builds a self-contained executable (Node single-executable application); a tag-triggered release workflow builds binaries for macOS and Linux with npm provenance. Every place zrun starts itself goes through one helper, so it works as a script or as a binary.
+- Internal: no top-level await in the launcher; version embedded at build time.
+
 ## 0.1.0-beta.2
 
 - `zrun doctor` warns when Claude Code is older than 2.1.345 (older versions can drop pasted prompts) and shows Codex as available when found.

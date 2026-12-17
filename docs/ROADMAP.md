@@ -2,21 +2,21 @@
 
 This is an order of work, not a schedule. Each stage should be useful by itself before the next one starts, and anything marked *unverified* has not yet been tried with real agents. Feedback changes the order: open an issue to argue for something.
 
-## Where zrun is today (0.1 beta)
+## Where zrun is today (0.2 beta)
 
 zrun is a **coordination layer** for the coding agents you already use. Claude Code and Codex keep their own loops, models and UI. zrun adds what they lack when several of them share one repository: claims and stale-read checks, a harness (checks, protected paths, budgets, checkpoints), reviewer and tester agents, a git worktree per builder with automatic landing, cost per role, and handoff between agents. It is local-first and never pushes.
 
-Known limits: Codex support is newer than Claude Code's; file claims are not shared between machines; the reference gateway is experimental; cost figures are estimates; zrun is not a sandbox.
+Known limits: Codex support is newer than Claude Code's; claims shared through the reference gateway are presence, not locks, and the gateway is experimental; cost figures are estimates; zrun is not a sandbox.
 
 ## Next: 0.2, solid for daily use
 
-- **Claims across machines.** Move claims onto leases (local first, then the reference gateway) with a shared naming scheme for workspaces and branches, so agents on different machines cannot edit the same file.
+- **Claims across machines** *(shipped in 0.2 beta, experimental)*. Claims are leases; the reference gateway shares them as presence (labelled with the machine, with overlap warnings). They do not block, because each machine has its own checkout.
 - **Codex hardening.** Verify the hooks, token reading and interrupt handling across Codex versions, and say so in the docs. Add a Codex price entry so cost is not zero.
-- **Compatibility checks.** `zrun doctor` warns on agent versions older than the ones tested (older Claude Code can drop pasted prompts).
+- **Compatibility checks** *(shipped)*. `zrun doctor` warns on agent versions older than the ones tested (older Claude Code can drop pasted prompts).
 - **Usage-limit detection** and a clearer offer to hand off when an agent hits one.
-- **Risk shown on the board** next to each change, so the one needing you stands out.
-- **Single-file binary.** Self-spawning goes through one helper so zrun can run as a Node script or as a binary; release builds for macOS and Linux attached to GitHub releases, then a Homebrew tap. tmux and git stay external requirements.
-- **A tag-triggered release workflow** with npm provenance.
+- **Risk shown on the board** *(shipped)* next to each change, so the one needing you stands out.
+- **Single-file binary** *(building)*. Self-spawning goes through one helper; release builds for macOS and Linux are attached to GitHub releases by a tag-triggered workflow with npm provenance. A Homebrew tap is next. tmux and git stay external requirements.
+- **Cheaper helpers.** The reviewer and tester can use as many tokens as the builders; a fresh session per change and a cheaper model per role are planned.
 
 ## Then: `zrun agent`, an optional harness of its own
 

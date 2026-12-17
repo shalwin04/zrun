@@ -67,6 +67,16 @@ export function leaseConformance(name: string, make: () => AnyLeases | Promise<A
     assert.equal((await l.acquire("k", "y", 100, 150)).ok, true);
   });
 
+  test(`${name}: a lease carries the holder's data, which survives an extension and can be replaced`, async () => {
+    const l = (await make()) as AsyncLeaseStore;
+    assert.equal((await l.acquire("k", "x", 1000, 0, '{"a":1}')).lease.data, '{"a":1}');
+    assert.equal((await l.acquire("k", "x", 1000, 10)).lease.data, '{"a":1}', "kept when none is given");
+    assert.equal((await l.acquire("k", "x", 1000, 20, '{"a":2}')).lease.data, '{"a":2}');
+    assert.equal((await l.get("k", 30))?.data, '{"a":2}');
+    assert.equal((await l.list("k", 30))[0]?.data, '{"a":2}');
+    assert.equal((await l.acquire("k", "y", 1000, 40, "mine")).lease.data, '{"a":2}', "a refused taker sees the holder's data");
+  });
+
   test(`${name}: renew works for the owner while live, never after expiry or for others`, async () => {
     const l = (await make()) as AsyncLeaseStore;
     await l.acquire("k", "x", 100, 0);

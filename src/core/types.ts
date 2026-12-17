@@ -101,6 +101,8 @@ export interface Claim {
   workspace?: string;
   /** Taken implicitly by an edit (released when the agent's turn ends), not by an explicit claim. */
   auto?: boolean;
+  /** The machine the claim was made on. A claim from another machine is shown and warned about, never enforced. */
+  site?: string;
 }
 
 export interface Note {

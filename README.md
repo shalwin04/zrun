@@ -32,11 +32,11 @@ Design notes: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/UX.md](docs/UX
 
 ## Status
 
-Beta (0.1). Verified on Claude Code with real agents (single and two-builder runs). Codex builders work through hooks and MCP tools (trust the zrun hooks once in Codex's `/hooks`); this path is newer and less tested. `zrun gateway serve` for sharing notes between machines is experimental, and file claims are not shared yet. Cost figures are estimates. zrun is not a sandbox (see [docs/site/sandbox.md](docs/site/sandbox.md)).
+Beta (0.2). Verified on Claude Code with real agents (single and two-builder runs). Codex builders work through hooks and MCP tools (trust the zrun hooks once in Codex's `/hooks`); this path is newer and less tested. `zrun gateway serve` for sharing notes, state and file-claim presence between machines is experimental (claims across machines show and warn, they do not lock). Cost figures are estimates. zrun is not a sandbox (see [docs/site/sandbox.md](docs/site/sandbox.md)).
 
 ## Roadmap
 
-Next: claims shared across machines, Codex hardening, a single-file binary. Later: an optional agent harness of its own (`zrun agent`). See [docs/ROADMAP.md](docs/ROADMAP.md).
+Next: Codex hardening, cheaper reviewer and tester helpers, a Homebrew tap. Later: an optional agent harness of its own (`zrun agent`). See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Requirements
 

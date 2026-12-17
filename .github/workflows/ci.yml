@@ -25,3 +25,29 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm test
+
+  binary:
+    # the single-file executable must build and run on each platform we ship it for
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:binary
+      - name: Smoke test the binary
+        run: |
+          set -e
+          BIN=$(ls dist-bin/zrun-*)
+          "$BIN" --version
+          "$BIN" doctor || true
+          export ZRUN_HOME="$RUNNER_TEMP/zhome"
+          mkdir "$RUNNER_TEMP/proj" && cd "$RUNNER_TEMP/proj"
+          git init -q && git config user.email ci@example.com && git config user.name ci && git commit -q --allow-empty -m init
+          "$GITHUB_WORKSPACE/$BIN" status

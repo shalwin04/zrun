@@ -7,6 +7,8 @@ export interface Lease {
   key: string;
   owner: string;
   expiresAt: number;
+  /** Opaque text the holder attaches (a claim keeps its label, intent and so on here). Kept while the lease is extended. */
+  data?: string;
 }
 
 export interface LeaseResult {
@@ -16,8 +18,8 @@ export interface LeaseResult {
 }
 
 export interface LeaseStore {
-  /** Take the key if it is free, expired, or already ours (then it is extended). */
-  acquire(key: string, owner: string, ttlMs: number, now?: number): LeaseResult;
+  /** Take the key if it is free, expired, or already ours (then it is extended, and `data`, if given, replaces the old). */
+  acquire(key: string, owner: string, ttlMs: number, now?: number, data?: string): LeaseResult;
   /** Extend our lease; fails when it expired and someone else may hold it, or it is not ours. */
   renew(key: string, owner: string, ttlMs: number, now?: number): LeaseResult | null;
   /** Give the key back. Only the owner can; returns whether it was released. */
@@ -42,10 +44,11 @@ export class MemoryLeaseStore implements LeaseStore {
     return l;
   }
 
-  acquire(key: string, owner: string, ttlMs: number, now = Date.now()): LeaseResult {
+  acquire(key: string, owner: string, ttlMs: number, now = Date.now(), data?: string): LeaseResult {
     const cur = this.live(key, now);
     if (cur && cur.owner !== owner) return { ok: false, lease: { ...cur } };
-    const lease = { key, owner, expiresAt: now + ttlMs };
+    const kept = data ?? cur?.data;
+    const lease: Lease = { key, owner, expiresAt: now + ttlMs, ...(kept !== undefined ? { data: kept } : {}) };
     this.leases.set(key, lease);
     return { ok: true, lease: { ...lease } };
   }

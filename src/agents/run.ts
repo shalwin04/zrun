@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { call, ensureDaemon } from '../daemon/client.js';
 import type { Offer } from '../core/offers.js';
-import { cliEntry, sessionDir } from '../core/paths.js';
+import { selfParts, sessionDir } from '../core/paths.js';
 import readline from 'node:readline';
 import { notify } from '../integrations/herdr.js';
 import { ChildTracker, describe, saveLeftovers, stopProcs } from './children.js';
@@ -30,9 +30,11 @@ export const REVIEWER_GUIDE = `You are the reviewer on this project, working bes
 4. Do not repeat a finding the developer dismissed. Keep to the changes in front of you.`;
 
 const q = (s: string) => JSON.stringify(s);
+/** Command prefix for hook commands: the executable, then the script unless running as a single-file binary (cli empty). */
+const prefix = (node: string, cli: string) => (cli ? `${q(node)} ${q(cli)}` : q(node));
 
 export function claudeSettings(node: string, cli: string, role: string): object {
-  const cmd = (kind: string) => `${q(node)} ${q(cli)} hook ${kind}`;
+  const cmd = (kind: string) => `${prefix(node, cli)} hook ${kind}`;
   // stop and pre-bash may run the project's checks (tests), so they get a long timeout (seconds)
   const hook = (kind: string) => [{ type: 'command', command: cmd(kind), ...(kind === 'stop' || kind === 'pre-bash' ? { timeout: 900 } : {}) }];
   return {
@@ -68,7 +70,7 @@ export function codexMcpArgs(node: string, cli: string, token: string, role: str
   const toml = (v: string) => JSON.stringify(v); // a JSON string is a valid TOML basic string
   return [
     '-c', `mcp_servers.zrun.command=${toml(node)}`,
-    '-c', `mcp_servers.zrun.args=${JSON.stringify([cli, 'mcp'])}`,
+    '-c', `mcp_servers.zrun.args=${JSON.stringify(cli ? [cli, 'mcp'] : ['mcp'])}`,
     '-c', `mcp_servers.zrun.env={ ZRUN_TOKEN = ${toml(token)}, ZRUN_ROLE = ${toml(role)} }`,
   ];
 }
@@ -88,7 +90,7 @@ export function codexHookArgs(node: string, cli: string): string[] {
     prompt: 'zrun: sharing context', 'session-start': 'zrun: loading handoff', stop: 'zrun: checking the turn', 'perm-allow': 'zrun: approving zrun tools',
     'pre-edit': 'zrun: checking file claims', 'pre-bash': 'zrun: checking command', 'post-bash': 'zrun: recording command', 'post-edit': 'zrun: recording edit', 'any-post': 'zrun: checking for notes', interrupt: 'zrun: noting the interrupt',
   };
-  const hook = (kind: string, timeout?: number) => [{ type: 'command', command: `${q(node)} ${q(cli)} hook ${kind}`, statusMessage: say[kind], ...(timeout ? { timeout } : {}) }];
+  const hook = (kind: string, timeout?: number) => [{ type: 'command', command: `${prefix(node, cli)} hook ${kind}`, statusMessage: say[kind], ...(timeout ? { timeout } : {}) }];
   const edit = 'apply_patch|Edit|Write';
   const events: Record<string, unknown[]> = {
     UserPromptSubmit: [{ hooks: hook('prompt') }],
@@ -124,9 +126,8 @@ export async function runAgent(agent: string, args: string[], opts: { role?: 'bu
   const dir = sessionDir(reg.sessionId);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 
-  const node = process.execPath;
-  const cli = cliEntry();
-  const mcpServer = { command: node, args: [cli, 'mcp'], env: { ZRUN_ROLE: role } };
+  const { node, cli } = selfParts();
+  const mcpServer = { command: node, args: cli ? [cli, 'mcp'] : ['mcp'], env: { ZRUN_ROLE: role } };
   let argv: string[];
   let bin: string;
 
