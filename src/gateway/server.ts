@@ -87,7 +87,7 @@ export async function startGateway(opts: GatewayOptions): Promise<{ url: string;
         if (method === 'PUT') { store.setBrief(p, typeof body.brief === 'string' ? body.brief : ''); return { ok: true }; }
       }
     } else if (seg[1] === 'leases') {
-      if (seg[2] === 'acquire' && method === 'POST') return leases.acquire(str(body.key, 'key'), str(body.owner, 'owner'), int(body.ttlMs, 60_000, 86_400_000), clock(body));
+      if (seg[2] === 'acquire' && method === 'POST') return leases.acquire(str(body.key, 'key'), str(body.owner, 'owner'), int(body.ttlMs, 60_000, 86_400_000), clock(body), typeof body.data === 'string' ? body.data.slice(0, 4096) : undefined);
       if (seg[2] === 'renew' && method === 'POST') return { result: leases.renew(str(body.key, 'key'), str(body.owner, 'owner'), int(body.ttlMs, 60_000, 86_400_000), clock(body)) };
       if (seg[2] === 'release' && method === 'POST') return { released: leases.release(str(body.key, 'key'), str(body.owner, 'owner')) };
       if (seg[2] === 'get' && method === 'GET') return { lease: leases.get(str(url.searchParams.get('key'), 'key'), opts.allowClientClock && url.searchParams.get('now') ? Number(url.searchParams.get('now')) : Date.now()) };

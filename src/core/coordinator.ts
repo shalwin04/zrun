@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { hashFile } from './paths.js';
+import { MemoryLeaseStore, type LeaseStore } from '../storage/lease.js';
 import type { Store } from '../storage/store.js';
 import type { CheckResult, Claim, ClaimResult, Role, Session } from './types.js';
 
@@ -65,7 +66,6 @@ function inFuture(ms: number): string {
 export class Coordinator {
   readonly sessions = new Map<string, Session>();
   private byToken = new Map<string, string>();
-  private claims: Claim[] = [];
   private seen = new Map<string, Map<string, string>>();
   private writers = new Map<string, { label: string; at: number; hash: string | null }>();
   private agentEdits = new Map<string, number>();
@@ -74,6 +74,10 @@ export class Coordinator {
     readonly store: Store,
     private now: () => number = () => Date.now(),
     private opts: Options = DEFAULTS,
+    /** Where claims live. Local by default; a shared lease store makes them visible to other machines. */
+    readonly leases: LeaseStore = new MemoryLeaseStore(),
+    /** `site` names this machine; `project` is the name machines agree on (claims are shared under it). */
+    private ns: { project?: string; site: string } = { site: 'local' },
   ) {}
 
   // ---- sessions -----------------------------------------------------------
@@ -111,7 +115,7 @@ export class Coordinator {
     this.byToken.delete(s.token);
     this.sessions.delete(id);
     this.seen.delete(id);
-    this.claims = this.claims.filter((c) => c.owner !== id);
+    this.dropWhere((c) => c.owner === id);
   }
 
   /** Drop dead sessions and expired claims. Returns ids of sessions removed. */
@@ -119,15 +123,67 @@ export class Coordinator {
     const t = this.now();
     const dead = [...this.sessions.values()].filter((s) => t - s.lastBeat > this.opts.sessionTimeoutMs);
     for (const s of dead) this.end(s.id);
-    this.claims = this.claims.filter((c) => c.expiresAt > t);
     return dead.map((s) => s.id);
   }
 
   // ---- claims -------------------------------------------------------------
 
-  activeClaims(projectId?: string): Claim[] {
+  /**
+   * Claims are leases. Agent claims share one key per (project, workspace, pattern), so two machines taking the same file are
+   * decided by the lease store; a developer's IDE hold has its own key so it can sit beside an agent's claim. Everything else a
+   * claim carries (label, intent, auto) rides in the lease's data.
+   */
+  private claimKey(c: Pick<Claim, 'projectId' | 'workspace' | 'pattern'>, human = false): string {
+    const project = human ? c.projectId : (this.ns.project ?? c.projectId);
+    return `${human ? 'hold' : 'claim'}/${encodeURIComponent(project)}/${human ? '' : encodeURIComponent(this.ns.site) + '/'}${encodeURIComponent(c.workspace ?? '')}/${c.pattern}`;
+  }
+
+  private toClaim(l: { owner: string; expiresAt: number; data?: string }, projectId?: string): Claim | null {
+    try {
+      const d = JSON.parse(l.data ?? '') as Omit<Claim, 'owner' | 'expiresAt'>;
+      const site = d.site ?? this.ns.site;
+      if (site === this.ns.site) return { ...d, site, owner: l.owner, expiresAt: l.expiresAt };
+      // another machine's claim: its own workspace names mean nothing here, so it can never block an edit; it is shown and warned about
+      return { ...d, site, owner: l.owner, expiresAt: l.expiresAt, projectId: projectId ?? d.projectId, workspace: `${site}:${d.workspace ?? ''}`, ownerLabel: `${d.ownerLabel} on ${site}` };
+    } catch {
+      return null;
+    }
+  }
+
+  private payload(c: Claim): string {
+    const { owner: _o, expiresAt: _e, ...rest } = c;
+    return JSON.stringify({ ...rest, site: this.ns.site });
+  }
+
+  private isRemote(c: Claim): boolean {
+    return (c.site ?? this.ns.site) !== this.ns.site;
+  }
+
+  private entries(projectId?: string): { key: string; claim: Claim }[] {
     const t = this.now();
-    return this.claims.filter((c) => c.expiresAt > t && (!projectId || c.projectId === projectId));
+    const enc = (x: string) => encodeURIComponent(x);
+    const prefixes = [projectId ? `hold/${enc(projectId)}/` : 'hold/'];
+    prefixes.push(this.ns.project ? `claim/${enc(this.ns.project)}/` : projectId ? `claim/${enc(projectId)}/` : 'claim/');
+    const out: { key: string; claim: Claim }[] = [];
+    for (const pre of prefixes) {
+      for (const l of this.leases.list(pre, t)) {
+        const claim = this.toClaim(l, projectId);
+        if (!claim) continue;
+        if (projectId && !this.isRemote(claim) && claim.projectId !== projectId) continue; // shared prefix, another local project
+        out.push({ key: l.key, claim });
+      }
+    }
+    return out;
+  }
+
+  private dropWhere(pred: (c: Claim) => boolean, projectId?: string): number {
+    let n = 0;
+    for (const e of this.entries(projectId)) if (!this.isRemote(e.claim) && pred(e.claim) && this.leases.release(e.key, e.claim.owner)) n++;
+    return n;
+  }
+
+  activeClaims(projectId?: string): Claim[] {
+    return this.entries(projectId).map((e) => e.claim);
   }
 
   claim(session: Session, pattern: string, intent = '', ttlMs = this.opts.explicitLeaseMs, auto = false): ClaimResult {
@@ -142,49 +198,46 @@ export class Coordinator {
     if (clash) {
       return { ok: false, heldBy: { label: clash.ownerLabel, intent: clash.intent, expiresAt: clash.expiresAt } };
     }
-    const mine = this.claims.find((c) => c.owner === session.id && c.projectId === session.projectId && c.pattern === p);
-    if (mine) {
-      mine.expiresAt = t + ttlMs;
-      if (intent) mine.intent = intent;
-      if (!auto) mine.auto = false; // an explicit claim on a file already auto-claimed becomes sticky
-      return { ok: true, claim: mine };
+    const key = this.claimKey({ projectId: session.projectId, workspace: session.workspace, pattern: p });
+    const cur = this.leases.get(key, t);
+    const mine = cur && cur.owner === session.id ? this.toClaim(cur) : null;
+    const claim: Claim = mine
+      ? { ...mine, expiresAt: t + ttlMs, intent: intent || mine.intent, auto: auto ? mine.auto : false } // an explicit claim on a file already auto-claimed becomes sticky
+      : {
+          projectId: session.projectId,
+          pattern: p,
+          owner: session.id,
+          ownerLabel: sessionLabel(session),
+          intent,
+          expiresAt: t + ttlMs,
+          auto,
+          workspace: session.workspace,
+        };
+    const res = this.leases.acquire(key, session.id, ttlMs, t, this.payload(claim));
+    if (!res.ok) {
+      // lost the race for this exact key to another owner (only possible when the lease store is shared)
+      const h = this.toClaim(res.lease);
+      return { ok: false, heldBy: { label: h?.ownerLabel ?? res.lease.owner, intent: h?.intent ?? '', expiresAt: res.lease.expiresAt } };
     }
-    const claim: Claim = {
-      projectId: session.projectId,
-      pattern: p,
-      owner: session.id,
-      ownerLabel: sessionLabel(session),
-      intent,
-      expiresAt: t + ttlMs,
-      auto,
-      workspace: session.workspace,
-    };
-    this.claims.push(claim);
-    return { ok: true, claim };
+    return { ok: true, claim: { ...claim, expiresAt: res.lease.expiresAt } };
   }
 
   release(session: Session, pattern?: string): number {
     const p = pattern ? normalizePattern(pattern) : undefined;
-    const before = this.claims.length;
-    this.claims = this.claims.filter(
-      (c) => !(c.owner === session.id && c.projectId === session.projectId && (!p || c.pattern === p)),
-    );
-    return before - this.claims.length;
+    return this.dropWhere((c) => c.owner === session.id && (!p || c.pattern === p), session.projectId);
   }
 
   /** The agent finished its turn: free the claims it took implicitly. Explicit claims stay until released or expired. */
   releaseAuto(session: Session): string[] {
-    const mine = this.claims.filter((c) => c.owner === session.id && c.projectId === session.projectId && c.auto);
-    this.claims = this.claims.filter((c) => !mine.includes(c));
+    const mine = this.activeClaims(session.projectId).filter((c) => c.owner === session.id && c.auto);
+    this.dropWhere((c) => c.owner === session.id && !!c.auto, session.projectId);
     return mine.map((c) => c.pattern);
   }
 
   /** Free claims regardless of owner (CLI escape hatch). */
   forceRelease(projectId: string, pattern?: string): number {
     const p = pattern ? normalizePattern(pattern) : undefined;
-    const before = this.claims.length;
-    this.claims = this.claims.filter((c) => !(c.projectId === projectId && (!p || c.pattern === p)));
-    return before - this.claims.length;
+    return this.dropWhere((c) => !p || c.pattern === p, projectId);
   }
 
   // ---- edit decisions -----------------------------------------------------
@@ -274,17 +327,8 @@ export class Coordinator {
     const echo = this.agentEdits.get(abs);
     if (echo !== undefined && t - echo < this.opts.agentEchoMs) return false;
     this.writers.set(abs, { label: HUMAN_LABEL, at: t, hash: h });
-    const mine = this.claims.find((c) => c.owner === HUMAN && c.projectId === projectId && c.pattern === rel);
-    if (mine) mine.expiresAt = t + this.opts.humanLeaseMs;
-    else
-      this.claims.push({
-        projectId,
-        pattern: rel,
-        owner: HUMAN,
-        ownerLabel: HUMAN_LABEL,
-        intent: 'edited in IDE',
-        expiresAt: t + this.opts.humanLeaseMs,
-      });
+    const claim: Claim = { projectId, pattern: rel, owner: HUMAN, ownerLabel: HUMAN_LABEL, intent: 'edited in IDE', expiresAt: t + this.opts.humanLeaseMs };
+    this.leases.acquire(this.claimKey(claim, true), HUMAN, this.opts.humanLeaseMs, t, this.payload(claim));
     return true;
   }
 

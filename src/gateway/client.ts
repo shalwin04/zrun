@@ -30,7 +30,7 @@ export class GatewayClient implements AsyncStore, AsyncLeaseStore {
   async getBrief(projectId: string): Promise<string> { return (await this.req<{ brief: string }>('GET', `${this.p(projectId)}/brief`)).brief; }
   async setBrief(projectId: string, brief: string): Promise<void> { await this.req('PUT', `${this.p(projectId)}/brief`, { brief }); }
 
-  acquire(key: string, owner: string, ttlMs: number, now?: number): Promise<LeaseResult> { return this.req('POST', '/v1/leases/acquire', { key, owner, ttlMs, now }); }
+  acquire(key: string, owner: string, ttlMs: number, now?: number, data?: string): Promise<LeaseResult> { return this.req('POST', '/v1/leases/acquire', { key, owner, ttlMs, now, data }); }
   async renew(key: string, owner: string, ttlMs: number, now?: number): Promise<LeaseResult | null> { return (await this.req<{ result: LeaseResult | null }>('POST', '/v1/leases/renew', { key, owner, ttlMs, now })).result; }
   async release(key: string, owner: string): Promise<boolean> { return (await this.req<{ released: boolean }>('POST', '/v1/leases/release', { key, owner })).released; }
   async get(key: string, now?: number): Promise<Lease | null> { return (await this.req<{ lease: Lease | null }>('GET', `/v1/leases/get?key=${encodeURIComponent(key)}${now === undefined ? '' : `&now=${now}`}`)).lease; }

@@ -1,10 +1,10 @@
 ---
 title: Reference gateway
-description: Share notes, the working state and the project brief between machines with a small HTTP server (experimental).
+description: Share notes, the working state, the project brief and claims between machines with a small HTTP server (experimental).
 ---
 # Reference gateway
 
-This is experimental in the 0.1 beta.
+This is experimental in 0.2.
 
 By default zrun is local: one daemon, files on your machine. `zrun gateway serve` runs a small server that holds the three things agents coordinate through, so several daemons (a team, several machines) can share them:
 
@@ -39,4 +39,4 @@ export ZRUN_GATEWAY_PROJECT=team-app     # the same name on every machine
 zrun daemon stop; zrun term claude codex
 ```
 
-The daemon keeps its local store as the one it reads and writes, so nothing slows down and it works with the gateway down (it says so once and retries). Writes are replayed to the gateway in order; every few seconds the daemon pulls what others wrote. Notes are merged (never added twice). The working state is last-writer-wins: if someone else wrote first, the daemon takes their version and writes its own on top, so both stay in the history. Claims (which agent holds which file) are not shared yet: each machine still sees only its own agents' claims, so agree on who edits what with notes. Moving claims onto gateway leases is the next step.
+The daemon keeps its local store as the one it reads and writes, so nothing slows down and it works with the gateway down (it says so once and retries). Writes are replayed to the gateway in order; every few seconds the daemon pulls what others wrote. Notes are merged (never added twice). The working state is last-writer-wins: if someone else wrote first, the daemon takes their version and writes its own on top, so both stay in the history. Claims (which agent holds which file) are shared too, as presence: each daemon sends its agents' claims to the gateway under its machine name (`ZRUN_SITE`) and reads everyone else's. A claim from another machine appears on the board and in the other agents' context as "claude#ab12 on alice@laptop", and announcing a file someone elsewhere holds returns a warning. It never blocks an edit: each machine has its own checkout, so the conflict is resolved when the work comes together, and the warning is there so the agents agree first. If the gateway is down, claims stay local and sync when it returns.

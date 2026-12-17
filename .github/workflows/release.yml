@@ -1,0 +1,67 @@
+name: release
+# Push a tag like v0.2.0 (or v0.2.0-beta.1) to build binaries and a draft GitHub release, and publish to npm with provenance.
+# Nothing is published until the tag is pushed by a maintainer. The release is created as a draft: review it, then publish it.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  binaries:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux-x64 }
+          - { os: ubuntu-24.04-arm, name: linux-arm64 }
+          - { os: macos-latest, name: darwin-arm64 }
+          - { os: macos-13, name: darwin-x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run build:binary
+      - name: Check the tag matches package.json
+        run: test "v$(node -p "require('./package.json').version")" = "${GITHUB_REF_NAME}"
+      - name: Smoke test and checksum
+        run: |
+          cd dist-bin
+          ./zrun-* --version
+          mv zrun-linux-* zrun 2>/dev/null || mv zrun-darwin-* zrun
+          tar -czf "zrun-${{ matrix.name }}.tar.gz" zrun
+          shasum -a 256 "zrun-${{ matrix.name }}.tar.gz" > "zrun-${{ matrix.name }}.tar.gz.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zrun-${{ matrix.name }}
+          path: dist-bin/zrun-${{ matrix.name }}.tar.gz*
+
+  release:
+    needs: binaries
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write # npm provenance
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, registry-url: 'https://registry.npmjs.org' }
+      - uses: actions/download-artifact@v4
+        with: { path: artifacts, merge-multiple: true }
+      - run: npm ci
+      - run: npm test
+      - name: Publish to npm (pre-releases go to the next tag)
+        run: |
+          if echo "${GITHUB_REF_NAME}" | grep -q -- '-'; then TAG=next; else TAG=latest; fi
+          npm publish --provenance --access public --tag "$TAG"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Draft GitHub release with the binaries
+        run: |
+          PRE=""; if echo "${GITHUB_REF_NAME}" | grep -q -- '-'; then PRE="--prerelease"; fi
+          gh release create "${GITHUB_REF_NAME}" artifacts/* --draft $PRE --title "${GITHUB_REF_NAME}" --notes "See CHANGELOG.md."
+        env:
+          GH_TOKEN: ${{ github.token }}

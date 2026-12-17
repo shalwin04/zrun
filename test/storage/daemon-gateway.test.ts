@@ -46,3 +46,45 @@ test("two daemons on one gateway share notes and the brief", async () => {
     await a.close(); await b.close(); await gw.close();
   }
 });
+
+test("shared claims: another machine's claim is shown and warned about, never enforced, and goes away when released", async () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "zldc-")));
+  process.env.ZRUN_HOME = path.join(tmp, "home");
+  const proj = (n: string) => {
+    const root = path.join(tmp, n);
+    fs.mkdirSync(path.join(root, "src"), { recursive: true });
+    const g = (...a: string[]) => execFileSync("git", a, { cwd: root, stdio: "ignore" });
+    g("init", "-q"); g("config", "user.email", "t@t"); g("config", "user.name", "t");
+    fs.writeFileSync(path.join(root, "src", "a.ts"), "x\n"); g("add", "-A"); g("commit", "-qm", "i");
+    return root;
+  };
+  const rootA = proj("laptop-a"), rootB = proj("laptop-b");
+  const gw = await startGateway({ store: new MemoryStore(), leases: new MemoryLeaseStore(), token: "t" });
+  Object.assign(process.env, { ZRUN_GATEWAY_URL: gw.url, ZRUN_GATEWAY_TOKEN: "t", ZRUN_GATEWAY_PROJECT: "team-app" });
+  process.env.ZRUN_SITE = "alice@laptop-a";
+  const a = await startDaemon({ socket: path.join(tmp, "a.sock"), store: new MemoryStore(), engineFor: () => new FakeEngine(), monitorMs: 60_000 });
+  process.env.ZRUN_SITE = "bob@laptop-b";
+  const b = await startDaemon({ socket: path.join(tmp, "b.sock"), store: new MemoryStore(), engineFor: () => new FakeEngine(), monitorMs: 60_000 });
+  for (const k of ["ZRUN_GATEWAY_URL", "ZRUN_GATEWAY_TOKEN", "ZRUN_GATEWAY_PROJECT", "ZRUN_SITE"]) delete process.env[k];
+  const ra = (m: string, p: Record<string, unknown>, token?: string) => call<any>(m, p, { socket: path.join(tmp, "a.sock"), token });
+  const rb = (m: string, p: Record<string, unknown>, token?: string) => call<any>(m, p, { socket: path.join(tmp, "b.sock"), token });
+  try {
+    const sa = await ra("register", { agent: "claude", cwd: rootA });
+    const sb = await rb("register", { agent: "codex", cwd: rootB });
+    const fileA = path.join(rootA, "src", "a.ts"), fileB = path.join(rootB, "src", "a.ts");
+    assert.equal((await ra("check_edit", { path: fileA }, sa.token)).allow, true);
+    const heldOnB = async () => (await rb("cli_board", { cwd: rootB })).claims as { pattern: string; owner: string }[];
+    const fromA = async () => (await heldOnB()).some((c) => c.pattern === "src/a.ts" && /on alice@laptop-a/.test(c.owner));
+    assert.ok(await until(fromA), "A's claim shows on B, labelled with its machine");
+    // not enforced: B may edit the same path in its own checkout
+    assert.equal((await rb("check_edit", { path: fileB }, sb.token)).allow, true);
+    // announcing the file on B warns that A is on it
+    const res = await rb("set_intent", { summary: "rework a.ts", files: ["src/a.ts"] }, sb.token);
+    assert.match(String(res.warning), /on alice@laptop-a/);
+    // released on A: it goes away on B
+    await ra("release", {}, sa.token);
+    assert.ok(await until(async () => !(await fromA())), "the released claim leaves B's view");
+  } finally {
+    await a.close(); await b.close(); await gw.close();
+  }
+});

@@ -50,6 +50,7 @@ if (fs.existsSync(web)) {
   // 4. install line and beta status on the site
   const install = read(path.join(web, 'src/content/docs/install.md'));
   if (!install.includes('@zlock/zrun@next') && v.includes('-')) warn('site install page does not use @next for a pre-release');
+  if (install.includes('@zlock/zrun@next') && !v.includes('-')) warn('site install page still uses @next for a stable release');
   if (!read(path.join(web, 'src/content/docs/introduction.md')).includes(`(${minor})`)) warn(`site introduction does not mention (${minor})`);
 }
 

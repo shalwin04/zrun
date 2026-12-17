@@ -1,8 +1,7 @@
 import { spawn } from 'node:child_process';
 import net from 'node:net';
 import fs from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { cliEntry, socketPath } from '../core/paths.js';
+import { buildStamp, selfArgv, socketPath } from '../core/paths.js';
 
 /** One short-lived connection per call: simple, and fine for hook processes that live for milliseconds. */
 export function call<T = any>(
@@ -53,7 +52,7 @@ export async function daemonAlive(socket?: string): Promise<boolean> {
 /** Modification time of the daemon code this CLI would start. */
 function localBuild(): number {
   try {
-    return Math.floor(fs.statSync(fileURLToPath(new URL('./server.js', import.meta.url))).mtimeMs);
+    return buildStamp();
   } catch {
     return 0;
   }
@@ -96,7 +95,8 @@ export async function ensureDaemon(socket?: string): Promise<void> {
   if (await daemonAlive(socket)) {
     if ((await handleStaleDaemon(socket)) === 'ok') return;
   }
-  const child = spawn(process.execPath, [cliEntry(), 'daemon', 'run'], {
+  const [self, selfArgs] = selfArgv();
+  const child = spawn(self, [...selfArgs, 'daemon', 'run'], {
     detached: true,
     stdio: 'ignore',
     env: { ...process.env, ...(socket ? { ZRUN_SOCKET: socket } : {}) },

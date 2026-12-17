@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 /** User-level data directory (outside any repo), created with owner-only permissions. */
@@ -89,9 +90,49 @@ export function hashFile(p: string): string | null {
   }
 }
 
-/** Absolute path to this CLI's entry point, used when generating hook and MCP commands. */
+/** True when running as a single-file executable (Node SEA) rather than `node dist/src/cli.js`. */
+export function isBinary(): boolean {
+  if (process.env.ZRUN_FORCE_BINARY === '1') return true; // tests
+  try {
+    return (createRequire(import.meta.url)('node:sea') as { isSea(): boolean }).isSea();
+  } catch {
+    return false;
+  }
+}
+
+/** Absolute path to this CLI's entry point, used when generating hook and MCP commands. Not meaningful in a binary (see selfParts). */
 export function cliEntry(): string {
   return fileURLToPath(new URL('../cli.js', import.meta.url));
+}
+
+/**
+ * How to run zrun again: `node` plus the script, or in a single-file binary just the executable (`cli` is then empty).
+ * Every place that spawns zrun, writes a hook command or an MCP server entry goes through this.
+ */
+export function selfParts(): { node: string; cli: string } {
+  return isBinary() ? { node: process.execPath, cli: '' } : { node: process.execPath, cli: cliEntry() };
+}
+
+/** argv for spawn/execFile: the executable and any leading script argument. */
+export function selfArgv(): [string, string[]] {
+  const { node, cli } = selfParts();
+  return [node, cli ? [cli] : []];
+}
+
+/** Shell-quoted command prefix that runs zrun, for pane commands and generated hooks. */
+export function selfCommand(quote: (s: string) => string = (s) => JSON.stringify(s)): string {
+  const { node, cli } = selfParts();
+  return cli ? `${quote(node)} ${quote(cli)}` : quote(node);
+}
+
+/** Identifies the code a daemon runs, so a newer CLI can tell its daemon is stale: mtime of the daemon module, or of the binary. */
+export function buildStamp(): number {
+  try {
+    const f = isBinary() ? process.execPath : fileURLToPath(new URL('../daemon/server.js', import.meta.url));
+    return Math.floor(fs.statSync(f).mtimeMs);
+  } catch {
+    return 0;
+  }
 }
 
 /** Unix socket of zrun's private tmux server (separate from the developer's own tmux). */
