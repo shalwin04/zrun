@@ -1,6 +1,6 @@
 # zrun
 
-[![npm](https://img.shields.io/npm/v/@zlock/zrun/next?label=npm%20%40next)](https://www.npmjs.com/package/@zlock/zrun) [![CI](https://github.com/shalwin04/zrun/actions/workflows/ci.yml/badge.svg)](https://github.com/shalwin04/zrun/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![npm](https://img.shields.io/npm/v/@zlock/zrun?label=npm)](https://www.npmjs.com/package/@zlock/zrun) [![CI](https://github.com/shalwin04/zrun/actions/workflows/ci.yml/badge.svg)](https://github.com/shalwin04/zrun/actions/workflows/ci.yml) [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 Run several coding agents on one project without them overwriting each other, skipping the checks, or losing context. Local-first: a small daemon on your machine, no account, no cloud.
 
