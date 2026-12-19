@@ -20,7 +20,7 @@ test('defaults when nothing is configured', () => {
   assert.deepEqual(loadConfig(proj), DEFAULT_CONFIG);
   assert.equal(DEFAULT_CONFIG.review.mode, 'manual');
   assert.equal(DEFAULT_CONFIG.review.reviewer, 'same');
-  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test('precedence: env over project over global over default', () => {
@@ -34,7 +34,7 @@ test('precedence: env over project over global over default', () => {
   assert.equal(loadConfig(proj, { ZRUN_REVIEW: 'bogus' } as any).review.mode, 'commit');
   // other keys keep their defaults
   assert.equal(loadConfig(proj).review.maxRounds, 2);
-  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test('validation rejects bad values and unknown keys', () => {
@@ -56,7 +56,7 @@ test('a corrupt or hostile config file never breaks loading', () => {
   assert.equal(c.review.maxRounds, 2);
   assert.equal(c.review.minLines, 5);
   assert.deepEqual(sanitize({ review: 'x' }), {});
-  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test('setConfig keeps other keys and getConfigValue reads them', () => {
@@ -66,7 +66,7 @@ test('setConfig keeps other keys and getConfigValue reads them', () => {
   const c = loadConfig(proj);
   assert.equal(getConfigValue(c, 'review.mode'), 'turn');
   assert.equal(getConfigValue(c, 'review.strictness'), 'all');
-  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test('non-interactive setup writes the defaults', () => {
@@ -75,5 +75,5 @@ test('non-interactive setup writes the defaults', () => {
   const saved = JSON.parse(fs.readFileSync(path.join(tmp, 'home', 'config.json'), 'utf8'));
   assert.equal(saved.review.mode, 'manual');
   assert.equal(saved.review.reviewer, 'same');
-  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });

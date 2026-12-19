@@ -47,7 +47,7 @@ test('snapshot diff shows only this turn and does not touch the index', () => {
   // the real index is unchanged: new.ts is still untracked
   const st = execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' });
   assert.match(st, /\?\? new\.ts/);
-  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test('non-git folder gives no snapshot; empty file list gives an empty diff', () => {
@@ -55,7 +55,7 @@ test('non-git folder gives no snapshot; empty file list gives an empty diff', ()
   assert.equal(snapshotTree(tmp), null);
   assert.equal(diffBetween(tmp, 'a', 'b', []).text, '');
   assert.equal(countChangedLines('--- a\n+++ b\n+x\n-y\n z\n'), 2);
-  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test('daemon records the last turn on turn_end and serves a review packet', async () => {
@@ -83,7 +83,7 @@ test('daemon records the last turn on turn_end and serves a review packet', asyn
     assert.equal((await rpc('cli_last_turn', { cwd: root })).builder, t.builder);
   } finally {
     await d.close();
-    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 

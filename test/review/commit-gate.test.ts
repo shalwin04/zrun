@@ -97,6 +97,6 @@ test('commit gate: blocks until the change is approved or waived; warn mode lets
     assert.equal((await rpc('shell_start', { command: 'git commit -m six' }, b.token)).allow, true);
   } finally {
     await d.close();
-    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

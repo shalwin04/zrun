@@ -110,6 +110,6 @@ test('inbox delivers new notes and state from others once; badge counts held fil
     if (oldHome === undefined) delete process.env.ZRUN_HOME;
     else process.env.ZRUN_HOME = oldHome;
     await d.close();
-    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

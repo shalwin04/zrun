@@ -97,6 +97,6 @@ test('review flow: manual and automatic review, findings reach the builder, guar
     assert.equal(last.verdict, 'approve');
   } finally {
     await d.close();
-    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

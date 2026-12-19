@@ -59,7 +59,7 @@ test('handoff flow over the daemon: state written by one session is delivered to
     assert.ok((await rpc('handoff_text', {}, b.token)).text.includes('ship auth'));
   } finally {
     await d.close();
-    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -87,6 +87,6 @@ test('limit signal and blocked state raise an offer over the daemon', async () =
     assert.match(o.message, /claude/);
   } finally {
     await d.close();
-    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
