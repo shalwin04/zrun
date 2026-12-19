@@ -83,7 +83,7 @@ test('daemon: registered pane is logged and monitored; live handoff pastes into 
     process.env.ZRUN_HOME = oldHome;
     if (oldHome === undefined) delete process.env.ZRUN_HOME;
     await d.close();
-    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -121,7 +121,7 @@ test('real tmux: spawn, capture, send, paste, log, status', { skip: !tmuxOk }, a
     assert.equal(eng.list('s1').length, 1);
   } finally {
     eng.killServer();
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 

@@ -44,6 +44,6 @@ test('two sessions over the socket: claims, stale reads, state, notes', async ()
     assert.equal((await rpc('cli_status', { cwd: root })).agents.length, 1);
   } finally {
     await d.close();
-    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

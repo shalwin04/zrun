@@ -29,7 +29,7 @@ test('stale blocks are found and removed without touching the developer\'s own t
   assert.equal(fs.readFileSync(path.join(proj, 'CLAUDE.md'), 'utf8').trim(), mine.trim());
   assert.equal(fs.readFileSync(path.join(proj, 'AGENTS.md'), 'utf8'), '');
   assert.equal(staleBlocks(proj).length, 0);
-  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test('init footprint says what is stored and that global agent settings are not edited', () => {
@@ -39,7 +39,7 @@ test('init footprint says what is stored and that global agent settings are not 
   assert.match(text, /\.zrun/);
   assert.match(text, /CLAUDE\.md/);
   assert.match(text, /does not edit your global/);
-  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test('uninstall: blocks by default; project settings with --project; everything with --all', async () => {
@@ -62,7 +62,7 @@ test('uninstall: blocks by default; project settings with --project; everything 
   r = await uninstall(proj, { all: true });
   assert.equal(r.dataRemoved, true);
   assert.ok(!fs.existsSync(path.join(tmp, 'home')));
-  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test('doctor reports the environment and flags a leftover block', async () => {
@@ -75,7 +75,7 @@ test('doctor reports the environment and flags a leftover block', async () => {
   assert.equal(by('instruction files').status, 'warn');
   assert.equal(by('review').status, 'ok');
   assert.match(renderChecks(checks), /instruction files/);
-  fs.rmSync(tmp, { recursive: true, force: true });
+  fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 test('version compare: parse the first x.y.z, older means below the minimum', () => {
@@ -108,6 +108,6 @@ test('doctor: an old Claude Code warns, a current one and an installed Codex are
     assert.equal(checks.find((c) => c.name === 'claude')!.status, 'ok');
   } finally {
     process.env.PATH = savedPath;
-    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

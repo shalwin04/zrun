@@ -172,7 +172,7 @@ test(
     } finally {
       zrun('daemon', 'stop');
       engine.killServer();
-      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   },
 );

@@ -37,6 +37,6 @@ test('a reviewer session is read-only; a builder in the same project is unaffect
     assert.equal(x.role, 'builder');
   } finally {
     await d.close();
-    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

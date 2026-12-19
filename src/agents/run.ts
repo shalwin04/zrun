@@ -5,6 +5,7 @@ import path from 'node:path';
 import { call, ensureDaemon } from '../daemon/client.js';
 import type { Offer } from '../core/offers.js';
 import { selfParts, sessionDir } from '../core/paths.js';
+import { loadConfig, type Config } from '../core/config.js';
 import readline from 'node:readline';
 import { notify } from '../integrations/herdr.js';
 import { ChildTracker, describe, saveLeftovers, stopProcs } from './children.js';
@@ -104,6 +105,16 @@ export function codexHookArgs(node: string, cli: string): string[] {
   return Object.entries(events).flatMap(([name, groups]) => ['-c', `hooks.${name}=${tomlValue(groups)}`]);
 }
 
+/**
+ * Extra claude flags for the reviewer and tester sessions: the configured model, and (helpers.lean) only zrun's own MCP server,
+ * so the other MCP servers' tool definitions do not ride along on every call of a session that never uses them. Builders get none.
+ */
+export function helperClaudeArgs(role: string, cfg: Pick<Config, 'review' | 'tester' | 'helpers'>): string[] {
+  if (role !== 'reviewer' && role !== 'tester') return [];
+  const model = role === 'reviewer' ? cfg.review.model : cfg.tester.model;
+  return [...(model ? ['--model', model] : []), ...(cfg.helpers.lean === 'on' ? ['--strict-mcp-config'] : [])];
+}
+
 /** The tmux pane this process runs in, if any. tmux sets TMUX (socket path first) and TMUX_PANE. */
 export function currentPane(env = process.env): { socket: string; id: string } | undefined {
   const socket = env.TMUX?.split(',')[0];
@@ -138,7 +149,7 @@ export async function runAgent(agent: string, args: string[], opts: { role?: 'bu
     fs.writeFileSync(settings, JSON.stringify(claudeSettings(node, cli, role)));
     fs.writeFileSync(mcp, JSON.stringify({ mcpServers: { zrun: mcpServer } }));
     const guide = role === 'reviewer' ? `${GUIDE}\n\n${REVIEWER_GUIDE}` : role === 'tester' ? `${GUIDE}\n\n${TESTER_GUIDE}` : GUIDE;
-    argv = ['--settings', settings, '--mcp-config', mcp, '--append-system-prompt', guide, ...args, ...extraArgs()];
+    argv = ['--settings', settings, '--mcp-config', mcp, '--append-system-prompt', guide, ...helperClaudeArgs(role, loadConfig(cwd)), ...args, ...extraArgs()];
   } else {
     bin = 'codex';
     argv = [...codexMcpArgs(node, cli, reg.token, role), ...codexHookArgs(node, cli), ...args, ...extraArgs()];

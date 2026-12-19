@@ -19,7 +19,7 @@ async function withDaemon(fn: (rpc: (m: string, p: Record<string, unknown>, toke
     await fn((m, p, token) => call<any>(m, p, { socket, token }), root);
   } finally {
     await d.close();
-    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 
