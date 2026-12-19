@@ -19,4 +19,4 @@ description: Variables zrun reads and sets.
 | ZRUN_GATEWAY_PROJECT | the shared project name (the same on every machine; local project ids differ by path) |
 | ZRUN_WORKSPACE | set inside a workspace agent |
 | ZRUN_WORKSPACE_INDEX | workspace number; `PORT` defaults to 3000+10*index |
-| ZRUN_SITE | this machine's name in shared claims (default `user@hostname`); other machines show your claims as "on <name>" |
+| ZRUN_SITE | this machine's name in shared claims (default `user@hostname`); other machines label your claims with this name |
