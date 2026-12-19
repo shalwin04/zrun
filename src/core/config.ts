@@ -16,6 +16,8 @@ export interface ReviewConfig {
   wake: 'paste' | 'next-prompt';
   pane: 'on-demand' | 'keep';
   risk: 'auto' | 'off';
+  /** Model for the reviewer session (claude --model value: an alias such as sonnet or haiku, or a full name). Empty = Claude Code's default. */
+  model: string;
 }
 
 export interface TesterConfig {
@@ -23,6 +25,13 @@ export interface TesterConfig {
   mode: 'off' | 'auto';
   /** How many times failing tests may send the builder back before the developer decides. */
   maxRounds: number;
+  /** Model for the tester session, as review.model. */
+  model: string;
+}
+
+export interface HelpersConfig {
+  /** on = reviewer and tester sessions load only zrun's own MCP server (not your other MCP servers), which shrinks the prompt every call re-sends. off = they load everything you have configured. */
+  lean: 'on' | 'off';
 }
 
 export interface NotifyConfig {
@@ -47,6 +56,7 @@ export interface WorkspaceConfig {
 export interface Config {
   review: ReviewConfig;
   tester: TesterConfig;
+  helpers: HelpersConfig;
   notify: NotifyConfig;
   workspace: WorkspaceConfig;
 }
@@ -63,8 +73,10 @@ export const DEFAULT_CONFIG: Config = {
     wake: 'paste',
     pane: 'on-demand',
     risk: 'auto',
+    model: '',
   },
-  tester: { mode: 'off', maxRounds: 2 },
+  tester: { mode: 'off', maxRounds: 2, model: '' },
+  helpers: { lean: 'on' },
   notify: { mode: 'attention' },
   workspace: { mode: 'auto', integrate: 'auto', gate: 'auto', sync: 'auto', maxFiles: 12, maxLines: 400 },
 };
@@ -78,6 +90,7 @@ const ENUMS: Record<string, readonly string[]> = {
   'review.pane': ['on-demand', 'keep'],
   'review.risk': ['auto', 'off'],
   'tester.mode': ['off', 'auto'],
+  'helpers.lean': ['on', 'off'],
   'notify.mode': ['off', 'attention', 'all'],
   'workspace.mode': ['auto', 'always', 'never'],
   'workspace.integrate': ['auto', 'suggest', 'manual'],
@@ -93,8 +106,14 @@ const NUMBERS: Record<string, [number, number]> = {
   'workspace.maxLines': [1, 100000],
 };
 
+/** Free-text settings: a model name or alias passed to the agent's --model flag. Empty clears it. */
+const STRINGS: Record<string, RegExp> = {
+  'review.model': /^[A-Za-z0-9._:\-\[\]]{0,64}$/,
+  'tester.model': /^[A-Za-z0-9._:\-\[\]]{0,64}$/,
+};
+
 export function configKeys(): string[] {
-  return [...Object.keys(ENUMS), ...Object.keys(NUMBERS)];
+  return [...Object.keys(ENUMS), ...Object.keys(NUMBERS), ...Object.keys(STRINGS)];
 }
 
 export function globalConfigPath(): string {
@@ -117,7 +136,7 @@ function readJson(p: string): any {
 /** Keep only valid known keys; a bad value in a file is ignored, never fatal. */
 export function sanitize(raw: any): Partial<Config> {
   const out: Record<string, any> = {};
-  for (const section of ['review', 'tester', 'notify', 'workspace']) {
+  for (const section of ['review', 'tester', 'helpers', 'notify', 'workspace']) {
     const r = raw?.[section];
     if (!r || typeof r !== 'object') continue;
     const clean: Record<string, unknown> = {};
@@ -125,6 +144,7 @@ export function sanitize(raw: any): Partial<Config> {
       const key = `${section}.${k}`;
       if (ENUMS[key]?.includes(v as string)) clean[k] = v;
       else if (NUMBERS[key] && typeof v === 'number' && v >= NUMBERS[key][0] && v <= NUMBERS[key][1]) clean[k] = v;
+      else if (STRINGS[key] && typeof v === 'string' && STRINGS[key].test(v)) clean[k] = v;
     }
     out[section] = clean;
   }
@@ -132,7 +152,7 @@ export function sanitize(raw: any): Partial<Config> {
 }
 
 function merge(base: Config, over: Partial<Config>): Config {
-  return { review: { ...base.review, ...(over.review ?? {}) }, tester: { ...base.tester, ...(over.tester ?? {}) }, notify: { ...base.notify, ...(over.notify ?? {}) }, workspace: { ...base.workspace, ...(over.workspace ?? {}) } };
+  return { review: { ...base.review, ...(over.review ?? {}) }, tester: { ...base.tester, ...(over.tester ?? {}) }, helpers: { ...base.helpers, ...(over.helpers ?? {}) }, notify: { ...base.notify, ...(over.notify ?? {}) }, workspace: { ...base.workspace, ...(over.workspace ?? {}) } };
 }
 
 /** Env overrides: ZRUN_REVIEW=off|manual|turn|commit */
@@ -161,6 +181,10 @@ export function parseValue(key: string, raw: string): string | number {
     const [lo, hi] = NUMBERS[key];
     if (!Number.isInteger(n) || n < lo || n > hi) throw new Error(`${key} must be a whole number from ${lo} to ${hi}`);
     return n;
+  }
+  if (STRINGS[key]) {
+    if (!STRINGS[key].test(raw)) throw new Error(`${key} must be a model name or alias (letters, digits and . _ : - [ ]), or empty for the default`);
+    return raw;
   }
   throw new Error(`unknown setting "${key}". Known: ${configKeys().join(', ')}`);
 }
