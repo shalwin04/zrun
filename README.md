@@ -5,7 +5,7 @@
 Run several coding agents on one project without them overwriting each other, skipping the checks, or losing context. Local-first: a small daemon on your machine, no account, no cloud.
 
 ```bash
-npm install -g @zlock/zrun   # exposes `zrun`
+npm install -g @zlock/zrun   # exposes `zrun`  (or: brew tap shalwin04/zrun && brew trust shalwin04/zrun && brew install zrun)
 cd your-project
 zrun                   # board + agents in a tmux session
 zrun term claude claude  # two builders, each in its own git workspace
