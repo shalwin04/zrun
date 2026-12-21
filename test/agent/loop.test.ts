@@ -1,0 +1,133 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { runLoop, scriptedProvider, replayProvider, defaultTools, capOutput, lineHash, safePath, zeroUsage, type AgentEvent, type ProviderResponse } from '../../src/agent/index.js';
+
+const rm = (d: string) => fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'zagent-'));
+const usage = { ...zeroUsage(), input: 10, output: 5 };
+const call = (id: string, name: string, args: Record<string, unknown>): ProviderResponse => ({ calls: [{ id, name, args }], usage, stop: 'tool_use' });
+const end = (text = 'done'): ProviderResponse => ({ text, calls: [], usage, stop: 'end' });
+const base = (root: string) => ({ system: 's', task: 't', root, tools: defaultTools() });
+
+test('capOutput keeps head and tail', () => {
+  const s = 'a'.repeat(5000) + 'b'.repeat(5000);
+  const c = capOutput(s, 1000);
+  assert.ok(c.length < 1200);
+  assert.ok(c.startsWith('aaa') && c.endsWith('bbb') && c.includes('omitted'));
+  assert.equal(capOutput('short', 1000), 'short');
+});
+
+test('safePath refuses escapes', () => {
+  const d = tmp();
+  try {
+    assert.throws(() => safePath(d, '../x'));
+    assert.throws(() => safePath(d, '/etc/passwd'));
+    assert.doesNotThrow(() => safePath(d, 'new/file.txt'));
+  } finally { rm(d); }
+});
+
+test('loop runs tools then finishes; usage and events recorded', async () => {
+  const d = tmp();
+  try {
+    fs.writeFileSync(path.join(d, 'a.txt'), 'hello\nworld');
+    const events: AgentEvent[] = [];
+    const r = await runLoop({ ...base(d), provider: scriptedProvider([call('1', 'read', { path: 'a.txt' }), end()]), log: (e) => events.push(e) });
+    assert.equal(r.ending, 'done');
+    assert.equal(r.calls, 2);
+    assert.equal(r.usage.input, 20);
+    const tool = events.find((e) => e.kind === 'tool');
+    assert.ok(tool && tool.kind === 'tool' && tool.text.includes(`1#${lineHash('hello')}|hello`));
+  } finally { rm(d); }
+});
+
+test('hash-checked edit applies, and refuses when stale', async () => {
+  const d = tmp();
+  try {
+    const f = path.join(d, 'a.txt');
+    fs.writeFileSync(f, 'one\ntwo\nthree');
+    const edit = (h: string) => call('e', 'edit', { path: 'a.txt', start: 2, end: 2, startHash: h, endHash: h, text: 'TWO' });
+    await runLoop({ ...base(d), provider: scriptedProvider([edit(lineHash('two')), end()]) });
+    assert.equal(fs.readFileSync(f, 'utf8'), 'one\nTWO\nthree');
+    const r = await runLoop({ ...base(d), provider: scriptedProvider([edit(lineHash('two')), end()]) });
+    assert.equal(fs.readFileSync(f, 'utf8'), 'one\nTWO\nthree');
+    const msg = r.messages.find((m) => m.role === 'tool');
+    assert.ok(msg && msg.role === 'tool' && msg.isError && msg.text.includes('changed'));
+  } finally { rm(d); }
+});
+
+test('gate: failing contract sends feedback, then passes', async () => {
+  const d = tmp();
+  try {
+    let n = 0;
+    const r = await runLoop({ ...base(d), provider: scriptedProvider([end(), end()]), gate: async () => (++n < 2 ? 'tests fail' : null) });
+    assert.equal(r.ending, 'passed');
+    assert.ok(r.messages.some((m) => m.role === 'user' && m.text.includes('tests fail')));
+  } finally { rm(d); }
+});
+
+test('gate: out of retries ends gated-out', async () => {
+  const d = tmp();
+  try {
+    const r = await runLoop({ ...base(d), provider: scriptedProvider([end(), end(), end(), end()]), gate: async () => 'nope', gateRetries: 1 });
+    assert.equal(r.ending, 'gated-out');
+  } finally { rm(d); }
+});
+
+test('budget stops the run', async () => {
+  const d = tmp();
+  try {
+    const steps = Array.from({ length: 10 }, (_, i) => call(String(i), 'find', { contains: String(i) }));
+    const r = await runLoop({ ...base(d), provider: scriptedProvider(steps), budget: { maxCalls: 3 } });
+    assert.equal(r.ending, 'budget-out');
+    assert.equal(r.calls, 3);
+  } finally { rm(d); }
+});
+
+test('identical repeated call ends as stuck', async () => {
+  const d = tmp();
+  try {
+    const steps = Array.from({ length: 10 }, (_, i) => call(String(i), 'find', {}));
+    const r = await runLoop({ ...base(d), provider: scriptedProvider(steps), stuckLimit: 3 });
+    assert.equal(r.ending, 'stuck');
+  } finally { rm(d); }
+});
+
+test('unknown tool and provider errors are reported, not thrown', async () => {
+  const d = tmp();
+  try {
+    const r = await runLoop({ ...base(d), provider: scriptedProvider([call('1', 'nope', {}), end()]) });
+    const m = r.messages.find((x) => x.role === 'tool');
+    assert.ok(m && m.role === 'tool' && m.isError);
+    const r2 = await runLoop({ ...base(d), provider: scriptedProvider([]) });
+    assert.equal(r2.ending, 'error');
+  } finally { rm(d); }
+});
+
+test('bash tool reports exit code; output is capped', async () => {
+  const d = tmp();
+  try {
+    const events: AgentEvent[] = [];
+    await runLoop({ ...base(d), outputCap: 300, provider: scriptedProvider([call('1', 'bash', { command: 'seq 1 5000; exit 3' }), end()]), log: (e) => events.push(e) });
+    const t = events.find((e) => e.kind === 'tool');
+    assert.ok(t && t.kind === 'tool' && t.isError && t.text.includes('omitted') && t.text.includes('[exit 3]'));
+  } finally { rm(d); }
+});
+
+test('recorded run replays deterministically and detects divergence', async () => {
+  const d = tmp();
+  try {
+    fs.writeFileSync(path.join(d, 'a.txt'), 'x');
+    const events: AgentEvent[] = [];
+    await runLoop({ ...base(d), provider: scriptedProvider([call('1', 'read', { path: 'a.txt' }), end()]), log: (e) => events.push(e) });
+    const rp = replayProvider(events);
+    const r = await runLoop({ ...base(d), provider: rp });
+    assert.equal(r.ending, 'done');
+    assert.deepEqual(rp.divergences, []);
+    const rp2 = replayProvider(events);
+    await runLoop({ ...base(d), system: 'different', provider: rp2 });
+    assert.ok(rp2.divergences.length > 0);
+  } finally { rm(d); }
+});
