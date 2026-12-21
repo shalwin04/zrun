@@ -47,6 +47,8 @@ export interface Provider {
 export interface ToolContext {
   /** Project (or workspace) root; tools never touch paths outside it. */
   root: string;
+  /** Let file tools reach any path (only for throwaway containers such as benchmark sandboxes). */
+  allowOutside?: boolean;
   signal?: AbortSignal;
 }
 
@@ -65,3 +67,22 @@ export type Ending = 'passed' | 'done' | 'budget-out' | 'stuck' | 'gated-out' | 
 export const zeroUsage = (): Usage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
 
 export const totalTokens = (u: Usage): number => u.input + u.output + u.cacheRead + u.cacheWrite;
+
+/** Dollars per million tokens. Supplied by the user: prices change and a stale built-in table would be wrong without saying so. */
+export interface Price {
+  input: number;
+  output: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+}
+
+export function costOf(u: Usage, p: Price): number {
+  return (u.input * p.input + u.output * p.output + u.cacheRead * (p.cacheRead ?? p.input) + u.cacheWrite * (p.cacheWrite ?? p.input)) / 1_000_000;
+}
+
+/** Parse "in,out[,cacheRead[,cacheWrite]]" (dollars per million tokens). */
+export function parsePrice(s: string): Price | string {
+  const n = s.split(',').map((x) => Number(x.trim()));
+  if (n.length < 2 || n.length > 4 || n.some((x) => !Number.isFinite(x) || x < 0)) return 'price must be "in,out[,cacheRead[,cacheWrite]]" in dollars per million tokens';
+  return { input: n[0]!, output: n[1]!, cacheRead: n[2], cacheWrite: n[3] };
+}

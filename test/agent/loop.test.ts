@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { runLoop, scriptedProvider, replayProvider, defaultTools, capOutput, lineHash, safePath, zeroUsage, type AgentEvent, type ProviderResponse } from '../../src/agent/index.js';
+import { costOf, parsePrice, runLoop, scriptedProvider, replayProvider, defaultTools, capOutput, lineHash, safePath, zeroUsage, type AgentEvent, type ProviderResponse } from '../../src/agent/index.js';
 
 const rm = (d: string) => fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'zagent-'));
@@ -26,6 +26,7 @@ test('safePath refuses escapes', () => {
     assert.throws(() => safePath(d, '../x'));
     assert.throws(() => safePath(d, '/etc/passwd'));
     assert.doesNotThrow(() => safePath(d, 'new/file.txt'));
+    assert.equal(safePath(d, '/etc/hosts', true), '/etc/hosts');
   } finally { rm(d); }
 });
 
@@ -129,5 +130,21 @@ test('recorded run replays deterministically and detects divergence', async () =
     const rp2 = replayProvider(events);
     await runLoop({ ...base(d), system: 'different', provider: rp2 });
     assert.ok(rp2.divergences.length > 0);
+  } finally { rm(d); }
+});
+
+test('cost: price parsing, cost math and dollar budget', async () => {
+  assert.equal(typeof parsePrice('1'), 'string');
+  assert.equal(typeof parsePrice('a,b'), 'string');
+  const p = parsePrice('3,15,0.3,3.75');
+  assert.ok(typeof p === 'object');
+  assert.equal(costOf({ input: 1_000_000, output: 1_000_000, cacheRead: 1_000_000, cacheWrite: 1_000_000 }, p), 3 + 15 + 0.3 + 3.75);
+  const d = tmp();
+  try {
+    const big = { ...usage, input: 1_000_000 };
+    const steps = Array.from({ length: 5 }, (_, i) => ({ ...call(String(i), 'find', { contains: String(i) }), usage: big }));
+    const r = await runLoop({ ...base(d), provider: scriptedProvider(steps), price: { input: 1, output: 1 }, budget: { maxCost: 2.5 } });
+    assert.equal(r.ending, 'budget-out');
+    assert.equal(r.calls, 3);
   } finally { rm(d); }
 });

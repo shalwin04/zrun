@@ -1,0 +1,15 @@
+#!/bin/bash
+set -e
+# Node 20+ is needed; install it if the task image lacks it.
+if ! command -v node >/dev/null 2>&1 || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
+  if command -v apt-get >/dev/null 2>&1; then
+    apt-get update -qq && apt-get install -y -qq curl ca-certificates
+    curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+    apt-get install -y -qq nodejs
+  else
+    echo "node 20+ is required and apt-get is not available" >&2
+    exit 1
+  fi
+fi
+npm install -g "${ZRUN_NPM_SPEC:-@zlock/zrun@next}"
+zrun --version

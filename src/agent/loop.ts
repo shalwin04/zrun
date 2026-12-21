@@ -1,13 +1,15 @@
 import { capOutput } from './caps.js';
 import { applyContext, type ContextPolicy } from './context.js';
 import { requestHash, type EventSink } from './log.js';
-import { totalTokens, zeroUsage, type Ending, type Message, type Provider, type Tool, type ToolCall, type Usage } from './types.js';
+import { costOf, totalTokens, zeroUsage, type Ending, type Price, type Message, type Provider, type Tool, type ToolCall, type Usage } from './types.js';
 
 export interface Budget {
   /** Hard stops. 0 or undefined = no limit on that axis. */
   maxCalls?: number;
   maxTokens?: number;
   maxMs?: number;
+  /** Dollar cap; needs `price` on the run. */
+  maxCost?: number;
 }
 
 export interface RunOptions {
@@ -16,7 +18,9 @@ export interface RunOptions {
   system: string;
   task: string;
   root: string;
+  allowOutside?: boolean;
   budget?: Budget;
+  price?: Price;
   /** Characters kept of each tool output (head and tail). */
   outputCap?: number;
   /** Per-tool timeout. */
@@ -70,6 +74,7 @@ export async function runLoop(o: RunOptions): Promise<RunResult> {
     const b = o.budget;
     if (b?.maxCalls && calls >= b.maxCalls) return finish('budget-out', `${calls} model calls`);
     if (b?.maxTokens && totalTokens(usage) >= b.maxTokens) return finish('budget-out', `${totalTokens(usage)} tokens`);
+    if (b?.maxCost && o.price && costOf(usage, o.price) >= b.maxCost) return finish('budget-out', `$${costOf(usage, o.price).toFixed(2)} spent`);
     if (b?.maxMs && Date.now() - started >= b.maxMs) return finish('budget-out', 'time limit');
 
     let sent = messages;
@@ -133,7 +138,7 @@ async function runTool(c: ToolCall, tool: Tool | undefined, o: RunOptions, cap: 
   const limit = o.toolTimeoutMs ?? 120_000;
   try {
     const r = await Promise.race([
-      tool.run(c.args, { root: o.root, signal: o.signal }),
+      tool.run(c.args, { root: o.root, allowOutside: o.allowOutside, signal: o.signal }),
       new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`tool timed out after ${limit} ms`)), limit).unref()),
     ]);
     return { text: capOutput(r.text, cap), isError: r.isError, ms: Date.now() - t0 };

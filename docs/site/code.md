@@ -32,6 +32,9 @@ Keys come from the environment only: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEM
 | `--base-url` | OpenAI-compatible endpoint |
 | `--check` | contract command, exit 0 = passed |
 | `--max-calls`, `--max-tokens`, `--max-minutes` | budgets (60, 2000000, 30) |
+| `--price` | dollars per million tokens, `in,out[,cacheRead[,cacheWrite]]`; shows the run's cost |
+| `--max-cost` | stop when the spend reaches this many dollars (needs `--price`) |
+| `--allow-outside` | file tools may touch any path; only for throwaway containers such as benchmark sandboxes |
 | `--context` | trim history above this many estimated tokens (0 = never) |
 | `--cwd` | workspace directory |
 | `--log` | event log file |

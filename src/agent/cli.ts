@@ -7,7 +7,7 @@ import { openaiProvider } from './openai.js';
 import { jsonlSink } from './log.js';
 import { runLoop } from './loop.js';
 import { defaultTools } from './tools/index.js';
-import { totalTokens, type Provider } from './types.js';
+import { costOf, parsePrice, totalTokens, type Price, type Provider } from './types.js';
 
 export const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai';
 
@@ -22,7 +22,10 @@ export const CODE_HELP = `zrun code: a coding agent loop (API key; no subscripti
   --max-calls <n>               model call budget (default 60)
   --max-tokens <n>              total token budget (default 2000000)
   --max-minutes <n>             wall-clock budget (default 30)
+  --price <in,out[,cacheRead[,cacheWrite]]>  dollars per million tokens; shows the cost and enables --max-cost
+  --max-cost <dollars>          stop when the spend reaches this (needs --price)
   --context <tokens>            trim history above this estimate (default 60000, 0 = never)
+  --allow-outside               file tools may touch any path (only inside a throwaway container, e.g. a benchmark)
   --cwd <dir>                   workspace (default: current directory)
   --log <file>                  event log (JSONL, replayable); default under zrun's data directory
   --system <text|@file>         extra instructions appended to the system prompt
@@ -46,13 +49,16 @@ export interface CodeArgs {
   maxTokens: number;
   maxMinutes: number;
   context: number;
+  price?: Price;
+  maxCost: number;
+  allowOutside: boolean;
   cwd: string;
   log?: string;
   system?: string;
 }
 
 export function parseCodeArgs(argv: string[]): CodeArgs | string {
-  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, cwd: process.cwd() };
+  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, cwd: process.cwd() };
   const num = (v: string | undefined, name: string): number | string => {
     const n = Number(v);
     return v !== undefined && Number.isFinite(n) && n >= 0 ? n : `${name} needs a non-negative number`;
@@ -62,6 +68,10 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
     const k = argv[i]!;
     if (!k.startsWith('--')) {
       rest.push(k);
+      continue;
+    }
+    if (k === '--allow-outside') {
+      a.allowOutside = true;
       continue;
     }
     const v = argv[++i];
@@ -74,12 +84,14 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
       case '--cwd': a.cwd = path.resolve(v); break;
       case '--log': a.log = path.resolve(v); break;
       case '--system': a.system = v.startsWith('@') ? fs.readFileSync(v.slice(1), 'utf8') : v; break;
-      case '--max-calls': case '--max-tokens': case '--max-minutes': case '--context': {
+      case '--price': { const p = parsePrice(v); if (typeof p === 'string') return p; a.price = p; break; }
+      case '--max-cost': case '--max-calls': case '--max-tokens': case '--max-minutes': case '--context': {
         const n = num(v, k);
         if (typeof n === 'string') return n;
         if (k === '--max-calls') a.maxCalls = n;
         else if (k === '--max-tokens') a.maxTokens = n;
         else if (k === '--max-minutes') a.maxMinutes = n;
+        else if (k === '--max-cost') a.maxCost = n;
         else a.context = n;
         break;
       }
@@ -88,6 +100,7 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
   }
   a.task = rest.join(' ').trim();
   if (!a.task) return 'a task is required';
+  if (a.maxCost && !a.price) return '--max-cost needs --price';
   return a;
 }
 
@@ -158,7 +171,9 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
     system: a.system ? `${SYSTEM_PROMPT}\n\n${a.system}` : SYSTEM_PROMPT,
     task: a.task,
     root: a.cwd,
-    budget: { maxCalls: a.maxCalls || undefined, maxTokens: a.maxTokens || undefined, maxMs: a.maxMinutes ? a.maxMinutes * 60_000 : undefined },
+    allowOutside: a.allowOutside,
+    budget: { maxCalls: a.maxCalls || undefined, maxTokens: a.maxTokens || undefined, maxMs: a.maxMinutes ? a.maxMinutes * 60_000 : undefined, maxCost: a.maxCost || undefined },
+    price: a.price,
     context: a.context ? { softTokens: a.context, keepRecent: 12 } : undefined,
     gate: a.check ? contractGate(a.check, a.cwd) : undefined,
     log: jsonlSink(logFile),
@@ -168,7 +183,7 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
   if (last && last.role === 'assistant' && last.text) io.out(`${last.text}\n`);
   const u = r.usage;
   io.err(
-    `\n${r.ending}${r.reason ? ` (${r.reason})` : ''} · ${r.calls} calls · ${Math.round((Date.now() - t0) / 1000)}s · tokens in ${u.input} out ${u.output} cache-read ${u.cacheRead} cache-write ${u.cacheWrite} (total ${totalTokens(u)})\nlog: ${logFile}\n`,
+    `\n${r.ending}${r.reason ? ` (${r.reason})` : ''} · ${r.calls} calls · ${Math.round((Date.now() - t0) / 1000)}s · tokens in ${u.input} out ${u.output} cache-read ${u.cacheRead} cache-write ${u.cacheWrite} (total ${totalTokens(u)})${a.price ? ` · $${costOf(u, a.price).toFixed(4)}` : ''}\nlog: ${logFile}\n`,
   );
   return r.ending === 'passed' || r.ending === 'done' ? 0 : 1;
 }

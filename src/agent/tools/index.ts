@@ -5,9 +5,10 @@ import { spawn } from 'node:child_process';
 import type { Tool, ToolContext } from '../types.js';
 
 /** Resolve a path inside the root. Anything that escapes the root (including via symlink) is refused. */
-export function safePath(root: string, p: unknown): string {
+export function safePath(root: string, p: unknown, allowOutside = false): string {
   if (typeof p !== 'string' || !p) throw new Error('path is required');
   const abs = path.resolve(root, p);
+  if (allowOutside) return abs;
   const realRoot = fs.realpathSync(root);
   let probe = abs;
   while (!fs.existsSync(probe)) probe = path.dirname(probe);
@@ -29,7 +30,7 @@ export const readTool: Tool = {
   description: 'Read a file. Each line is prefixed "N#hash|" so edits can name lines safely. Use start/end to read a range.',
   schema: { type: 'object', properties: { path: { type: 'string' }, start: { type: 'number' }, end: { type: 'number' } }, required: ['path'] },
   async run(a, ctx) {
-    const lines = fs.readFileSync(safePath(ctx.root, a.path), 'utf8').split('\n');
+    const lines = fs.readFileSync(safePath(ctx.root, a.path, ctx.allowOutside), 'utf8').split('\n');
     const s = Math.max(1, Number(a.start ?? 1));
     const e = Math.min(lines.length, Number(a.end ?? lines.length));
     return { text: lines.slice(s - 1, e).map((l, i) => `${s + i}#${lineHash(l)}|${l}`).join('\n') };
@@ -49,7 +50,7 @@ export const editTool: Tool = {
     required: ['path', 'start', 'end', 'startHash', 'endHash', 'text'],
   },
   async run(a, ctx) {
-    const file = safePath(ctx.root, a.path);
+    const file = safePath(ctx.root, a.path, ctx.allowOutside);
     const lines = fs.readFileSync(file, 'utf8').split('\n');
     const s = Number(a.start);
     const e = Number(a.end);
