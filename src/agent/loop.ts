@@ -1,4 +1,5 @@
 import { capOutput } from './caps.js';
+import { applyContext, type ContextPolicy } from './context.js';
 import { requestHash, type EventSink } from './log.js';
 import { totalTokens, zeroUsage, type Ending, type Message, type Provider, type Tool, type ToolCall, type Usage } from './types.js';
 
@@ -28,6 +29,10 @@ export interface RunOptions {
    */
   gate?: () => Promise<string | null>;
   gateRetries?: number;
+  /** Context trimming policy (stub old output, then a deterministic ledger). Off when undefined. */
+  context?: ContextPolicy;
+  /** Notes the model saved with the note tool; carried through compaction. */
+  notes?: string[];
   log?: EventSink;
   signal?: AbortSignal;
 }
@@ -67,7 +72,18 @@ export async function runLoop(o: RunOptions): Promise<RunResult> {
     if (b?.maxTokens && totalTokens(usage) >= b.maxTokens) return finish('budget-out', `${totalTokens(usage)} tokens`);
     if (b?.maxMs && Date.now() - started >= b.maxMs) return finish('budget-out', 'time limit');
 
-    const req = { system: o.system, messages, tools: specs };
+    let sent = messages;
+    if (o.context) {
+      const c = applyContext(messages, o.context, o.notes);
+      const stage = c.stage;
+      if (stage !== 0) {
+        // commit the trim so the next turns extend the same (cache-friendly) prefix
+        messages.splice(0, messages.length, ...c.messages);
+        log({ kind: 'context', n, stage, messages: messages.length });
+      }
+      sent = messages;
+    }
+    const req = { system: o.system, messages: sent, tools: specs };
     log({ kind: 'request', n, hash: requestHash(req), messages: messages.length });
     let res;
     try {

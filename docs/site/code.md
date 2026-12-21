@@ -1,0 +1,40 @@
+---
+title: zrun code
+description: The built-in coding agent loop (early, API key only).
+---
+# zrun code
+
+`zrun code` is zrun's own coding agent loop. It is early and separate from the pipeline: the pipeline drives Claude Code and Codex with their own logins, while `zrun code` talks to a model API directly with your key.
+
+```
+zrun code "fix the failing parser test" --model <model> --check "npm test"
+```
+
+## What is different
+
+- **The contract decides when it is done.** With `--check "<command>"`, the run only counts as passed when the command exits 0. If the model says it is finished but the check fails, the failure is sent back and the run continues, up to a limit.
+- **Budgets are hard stops.** `--max-calls`, `--max-tokens` and `--max-minutes` end the run with a clear reason instead of burning money.
+- **Stuck runs end.** The same tool call repeated several times in a row ends the run as stuck.
+- **Edits are checked.** The model reads lines with a short hash and an edit only applies if those lines are still what it saw.
+- **Output is capped.** Long tool output keeps its head and tail, and old output is trimmed from the history once it grows past `--context` tokens (default 60000), with a plain ledger of what was done so far.
+- **Every run is recorded** as a JSONL event log that can be replayed without calling a model.
+
+## Providers and keys
+
+Keys come from the environment only: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `ZRUN_API_KEY` for any endpoint. `--provider openai` with `--base-url` works with OpenRouter, Gemini's compatible endpoint, and local servers such as Ollama or vLLM. There is no subscription login in `zrun code`.
+
+## Options
+
+| Option | Meaning |
+| --- | --- |
+| `--provider` | `anthropic` or `openai` (default: anthropic if its key is set) |
+| `--model` | model id (or set `ZRUN_CODE_MODEL`) |
+| `--base-url` | OpenAI-compatible endpoint |
+| `--check` | contract command, exit 0 = passed |
+| `--max-calls`, `--max-tokens`, `--max-minutes` | budgets (60, 2000000, 30) |
+| `--context` | trim history above this many estimated tokens (0 = never) |
+| `--cwd` | workspace directory |
+| `--log` | event log file |
+| `--system` | extra instructions, text or `@file` |
+
+Exit code 0 means passed or done; 1 means the run ended on a budget, a stuck loop, a failing check or an error; 2 is a usage error.

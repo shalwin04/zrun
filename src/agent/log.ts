@@ -7,6 +7,7 @@ export type AgentEvent =
   | { kind: 'request'; n: number; hash: string; messages: number }
   | { kind: 'response'; n: number; response: ProviderResponse }
   | { kind: 'tool'; n: number; call: ToolCall; text: string; isError?: boolean; ms: number }
+  | { kind: 'context'; n: number; stage: 1 | 2; messages: number }
   | { kind: 'gate'; n: number; ok: boolean; text?: string }
   | { kind: 'end'; ending: Ending; usage: Usage; calls: number; reason?: string };
 

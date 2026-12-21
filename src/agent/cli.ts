@@ -1,0 +1,166 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { dataDir } from '../core/paths.js';
+import { anthropicProvider } from './anthropic.js';
+import { openaiProvider } from './openai.js';
+import { jsonlSink } from './log.js';
+import { runLoop } from './loop.js';
+import { defaultTools } from './tools/index.js';
+import { totalTokens, type Provider } from './types.js';
+
+export const CODE_HELP = `zrun code: a coding agent loop (API key; no subscription login)
+
+  zrun code "<task>" [options]
+
+  --provider anthropic|openai   default: anthropic if ANTHROPIC_API_KEY is set, else openai
+  --model <name>                model id (required unless ZRUN_CODE_MODEL is set)
+  --base-url <url>              OpenAI-compatible endpoint (OpenRouter, Ollama, vLLM, Gemini compat...)
+  --check "<command>"           the contract: the run only counts as passed when this exits 0
+  --max-calls <n>               model call budget (default 60)
+  --max-tokens <n>              total token budget (default 2000000)
+  --max-minutes <n>             wall-clock budget (default 30)
+  --context <tokens>            trim history above this estimate (default 60000, 0 = never)
+  --cwd <dir>                   workspace (default: current directory)
+  --log <file>                  event log (JSONL, replayable); default under zrun's data directory
+  --system <text|@file>         extra instructions appended to the system prompt
+
+Keys come from the environment: ANTHROPIC_API_KEY, OPENAI_API_KEY (or ZRUN_API_KEY for any endpoint).
+Exit code: 0 passed or done, 1 failed (budget, stuck, gate), 2 usage error.
+`;
+
+export const SYSTEM_PROMPT = `You are a coding agent working in a project directory. Make the requested change with the smallest correct edit.
+Work like this: look before you edit (find, grep, read), edit with the edit tool using the line hashes read gives you, then run the project's tests or checks with bash. If a check fails, read the failure and fix the cause; do not weaken or delete tests to make them pass.
+Keep tool output small: read ranges, narrow greps, pipe long command output through head or tail. Save decisions you will need later with the note tool.
+When the work is done, stop calling tools and say what you changed in one or two sentences.`;
+
+export interface CodeArgs {
+  task: string;
+  provider?: string;
+  model?: string;
+  baseUrl?: string;
+  check?: string;
+  maxCalls: number;
+  maxTokens: number;
+  maxMinutes: number;
+  context: number;
+  cwd: string;
+  log?: string;
+  system?: string;
+}
+
+export function parseCodeArgs(argv: string[]): CodeArgs | string {
+  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, cwd: process.cwd() };
+  const num = (v: string | undefined, name: string): number | string => {
+    const n = Number(v);
+    return v !== undefined && Number.isFinite(n) && n >= 0 ? n : `${name} needs a non-negative number`;
+  };
+  const rest: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const k = argv[i]!;
+    if (!k.startsWith('--')) {
+      rest.push(k);
+      continue;
+    }
+    const v = argv[++i];
+    if (v === undefined) return `${k} needs a value`;
+    switch (k) {
+      case '--provider': a.provider = v; break;
+      case '--model': a.model = v; break;
+      case '--base-url': a.baseUrl = v; break;
+      case '--check': a.check = v; break;
+      case '--cwd': a.cwd = path.resolve(v); break;
+      case '--log': a.log = path.resolve(v); break;
+      case '--system': a.system = v.startsWith('@') ? fs.readFileSync(v.slice(1), 'utf8') : v; break;
+      case '--max-calls': case '--max-tokens': case '--max-minutes': case '--context': {
+        const n = num(v, k);
+        if (typeof n === 'string') return n;
+        if (k === '--max-calls') a.maxCalls = n;
+        else if (k === '--max-tokens') a.maxTokens = n;
+        else if (k === '--max-minutes') a.maxMinutes = n;
+        else a.context = n;
+        break;
+      }
+      default: return `unknown option ${k}`;
+    }
+  }
+  a.task = rest.join(' ').trim();
+  if (!a.task) return 'a task is required';
+  return a;
+}
+
+export function makeProvider(a: CodeArgs, env: NodeJS.ProcessEnv = process.env): Provider | string {
+  const model = a.model ?? env.ZRUN_CODE_MODEL;
+  if (!model) return 'a model is required (--model or ZRUN_CODE_MODEL)';
+  const which = a.provider ?? (env.ANTHROPIC_API_KEY ? 'anthropic' : 'openai');
+  if (which === 'anthropic') {
+    const apiKey = env.ZRUN_API_KEY ?? env.ANTHROPIC_API_KEY;
+    return apiKey ? anthropicProvider({ apiKey, model, baseUrl: a.baseUrl }) : 'set ANTHROPIC_API_KEY (or ZRUN_API_KEY)';
+  }
+  if (which === 'openai') {
+    const apiKey = env.ZRUN_API_KEY ?? env.OPENAI_API_KEY;
+    if (!apiKey && !a.baseUrl) return 'set OPENAI_API_KEY (or ZRUN_API_KEY), or pass --base-url for a local endpoint';
+    return openaiProvider({ apiKey, model, baseUrl: a.baseUrl });
+  }
+  return `unknown provider "${which}" (anthropic or openai)`;
+}
+
+/** Run the contract command; exit 0 = satisfied. Returns null on success, else the tail of the output. */
+export function contractGate(cmd: string, cwd: string): () => Promise<string | null> {
+  return () =>
+    new Promise((resolve) => {
+      const p = spawn('bash', ['-c', cmd], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+      let out = '';
+      p.stdout.on('data', (d) => (out += d));
+      p.stderr.on('data', (d) => (out += d));
+      p.on('error', (e) => resolve(String(e)));
+      p.on('close', (code) => resolve(code === 0 ? null : `\`${cmd}\` exited ${code}\n${out.slice(-3000)}`));
+    });
+}
+
+export async function runCode(argv: string[], io: { out: (s: string) => void; err: (s: string) => void } = { out: (s) => process.stdout.write(s), err: (s) => process.stderr.write(s) }, env: NodeJS.ProcessEnv = process.env): Promise<number> {
+  if (argv.length === 0 || argv[0] === '--help' || argv[0] === '-h') {
+    io.out(CODE_HELP);
+    return argv.length === 0 ? 2 : 0;
+  }
+  const a = parseCodeArgs(argv);
+  if (typeof a === 'string') {
+    io.err(`zrun code: ${a}\n`);
+    return 2;
+  }
+  const provider = makeProvider(a, env);
+  if (typeof provider === 'string') {
+    io.err(`zrun code: ${provider}\n`);
+    return 2;
+  }
+  if (!fs.existsSync(a.cwd)) {
+    io.err(`zrun code: ${a.cwd} does not exist\n`);
+    return 2;
+  }
+  const logFile = a.log ?? path.join(dataDir(), 'code-runs', `${new Date().toISOString().replace(/[:.]/g, '-')}.jsonl`);
+  fs.mkdirSync(path.dirname(logFile), { recursive: true });
+  const notes: string[] = [];
+  const t0 = Date.now();
+  const ctl = new AbortController();
+  process.once('SIGINT', () => ctl.abort());
+  const r = await runLoop({
+    provider,
+    tools: defaultTools(notes),
+    notes,
+    system: a.system ? `${SYSTEM_PROMPT}\n\n${a.system}` : SYSTEM_PROMPT,
+    task: a.task,
+    root: a.cwd,
+    budget: { maxCalls: a.maxCalls || undefined, maxTokens: a.maxTokens || undefined, maxMs: a.maxMinutes ? a.maxMinutes * 60_000 : undefined },
+    context: a.context ? { softTokens: a.context, keepRecent: 12 } : undefined,
+    gate: a.check ? contractGate(a.check, a.cwd) : undefined,
+    log: jsonlSink(logFile),
+    signal: ctl.signal,
+  });
+  const last = [...r.messages].reverse().find((m) => m.role === 'assistant' && m.text);
+  if (last && last.role === 'assistant' && last.text) io.out(`${last.text}\n`);
+  const u = r.usage;
+  io.err(
+    `\n${r.ending}${r.reason ? ` (${r.reason})` : ''} · ${r.calls} calls · ${Math.round((Date.now() - t0) / 1000)}s · tokens in ${u.input} out ${u.output} cache-read ${u.cacheRead} cache-write ${u.cacheWrite} (total ${totalTokens(u)})\nlog: ${logFile}\n`,
+  );
+  return r.ending === 'passed' || r.ending === 'done' ? 0 : 1;
+}
