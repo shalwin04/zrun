@@ -22,6 +22,7 @@ description: Every setting, how to change it, and precedence.
 | tester.maxRounds | tester rounds before escalating |
 | review.model | model for the reviewer session (a Claude model alias such as sonnet or haiku, or a full name); empty = Claude Code's default |
 | tester.model | model for the tester session, as review.model |
+| helpers.tools | default: reviewer and tester get Claude Code's full built-in tool set. lean: a small set (reviewer: Read, Grep, Glob, Bash; tester also Edit, Write), which shortens the prompt each call re-sends |
 | helpers.lean | on (default): reviewer and tester load only zrun's own MCP server, which shrinks the prompt each call re-sends. off: they load all your MCP servers |
 | notify.mode | how you are told things need you |
 | workspace.mode | when builders get workspaces |

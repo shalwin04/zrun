@@ -32,6 +32,8 @@ export interface TesterConfig {
 export interface HelpersConfig {
   /** on = reviewer and tester sessions load only zrun's own MCP server (not your other MCP servers), which shrinks the prompt every call re-sends. off = they load everything you have configured. */
   lean: 'on' | 'off';
+  /** lean = reviewer and tester load a small set of built-in tools (the reviewer: Read, Grep, Glob, Bash; the tester also Edit and Write) instead of every built-in tool, which shortens the prompt each call re-sends. default = Claude Code's full set. */
+  tools: 'default' | 'lean';
 }
 
 export interface NotifyConfig {
@@ -76,7 +78,7 @@ export const DEFAULT_CONFIG: Config = {
     model: '',
   },
   tester: { mode: 'off', maxRounds: 2, model: '' },
-  helpers: { lean: 'on' },
+  helpers: { lean: 'on', tools: 'default' },
   notify: { mode: 'attention' },
   workspace: { mode: 'auto', integrate: 'auto', gate: 'auto', sync: 'auto', maxFiles: 12, maxLines: 400 },
 };
@@ -91,6 +93,7 @@ const ENUMS: Record<string, readonly string[]> = {
   'review.risk': ['auto', 'off'],
   'tester.mode': ['off', 'auto'],
   'helpers.lean': ['on', 'off'],
+  'helpers.tools': ['default', 'lean'],
   'notify.mode': ['off', 'attention', 'all'],
   'workspace.mode': ['auto', 'always', 'never'],
   'workspace.integrate': ['auto', 'suggest', 'manual'],
