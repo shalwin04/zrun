@@ -9,11 +9,13 @@ import { runLoop } from './loop.js';
 import { defaultTools } from './tools/index.js';
 import { totalTokens, type Provider } from './types.js';
 
+export const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai';
+
 export const CODE_HELP = `zrun code: a coding agent loop (API key; no subscription login)
 
   zrun code "<task>" [options]
 
-  --provider anthropic|openai   default: anthropic if ANTHROPIC_API_KEY is set, else openai
+  --provider anthropic|openai|gemini   default: anthropic if ANTHROPIC_API_KEY is set, else gemini if GEMINI_API_KEY is set, else openai
   --model <name>                model id (required unless ZRUN_CODE_MODEL is set)
   --base-url <url>              OpenAI-compatible endpoint (OpenRouter, Ollama, vLLM, Gemini compat...)
   --check "<command>"           the contract: the run only counts as passed when this exits 0
@@ -25,7 +27,7 @@ export const CODE_HELP = `zrun code: a coding agent loop (API key; no subscripti
   --log <file>                  event log (JSONL, replayable); default under zrun's data directory
   --system <text|@file>         extra instructions appended to the system prompt
 
-Keys come from the environment: ANTHROPIC_API_KEY, OPENAI_API_KEY (or ZRUN_API_KEY for any endpoint).
+Keys come from the environment: ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY or GOOGLE_API_KEY (or ZRUN_API_KEY for any endpoint).
 Exit code: 0 passed or done, 1 failed (budget, stuck, gate), 2 usage error.
 `;
 
@@ -92,7 +94,8 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
 export function makeProvider(a: CodeArgs, env: NodeJS.ProcessEnv = process.env): Provider | string {
   const model = a.model ?? env.ZRUN_CODE_MODEL;
   if (!model) return 'a model is required (--model or ZRUN_CODE_MODEL)';
-  const which = a.provider ?? (env.ANTHROPIC_API_KEY ? 'anthropic' : 'openai');
+  const geminiKey = env.GEMINI_API_KEY ?? env.GOOGLE_API_KEY;
+  const which = a.provider ?? (env.ANTHROPIC_API_KEY ? 'anthropic' : geminiKey ? 'gemini' : 'openai');
   if (which === 'anthropic') {
     const apiKey = env.ZRUN_API_KEY ?? env.ANTHROPIC_API_KEY;
     return apiKey ? anthropicProvider({ apiKey, model, baseUrl: a.baseUrl }) : 'set ANTHROPIC_API_KEY (or ZRUN_API_KEY)';
@@ -102,7 +105,12 @@ export function makeProvider(a: CodeArgs, env: NodeJS.ProcessEnv = process.env):
     if (!apiKey && !a.baseUrl) return 'set OPENAI_API_KEY (or ZRUN_API_KEY), or pass --base-url for a local endpoint';
     return openaiProvider({ apiKey, model, baseUrl: a.baseUrl });
   }
-  return `unknown provider "${which}" (anthropic or openai)`;
+  if (which === 'gemini') {
+    // Google's OpenAI-compatible endpoint; the same adapter, a different base URL and key.
+    const apiKey = env.ZRUN_API_KEY ?? geminiKey;
+    return apiKey ? openaiProvider({ apiKey, model, baseUrl: a.baseUrl ?? GEMINI_BASE_URL }) : 'set GEMINI_API_KEY (or GOOGLE_API_KEY, or ZRUN_API_KEY)';
+  }
+  return `unknown provider "${which}" (anthropic, openai or gemini)`;
 }
 
 /** Run the contract command; exit 0 = satisfied. Returns null on success, else the tail of the output. */

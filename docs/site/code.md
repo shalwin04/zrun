@@ -21,13 +21,13 @@ zrun code "fix the failing parser test" --model <model> --check "npm test"
 
 ## Providers and keys
 
-Keys come from the environment only: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `ZRUN_API_KEY` for any endpoint. `--provider openai` with `--base-url` works with OpenRouter, Gemini's compatible endpoint, and local servers such as Ollama or vLLM. There is no subscription login in `zrun code`.
+Keys come from the environment only: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` (or `GOOGLE_API_KEY`), or `ZRUN_API_KEY` for any endpoint. `--provider gemini` uses Google's OpenAI-compatible endpoint. `--provider openai` with `--base-url` works with OpenRouter, Gemini's compatible endpoint, and local servers such as Ollama or vLLM. There is no subscription login in `zrun code`.
 
 ## Options
 
 | Option | Meaning |
 | --- | --- |
-| `--provider` | `anthropic` or `openai` (default: anthropic if its key is set) |
+| `--provider` | `anthropic`, `openai` or `gemini` (default: anthropic if its key is set, else gemini if its key is set) |
 | `--model` | model id (or set `ZRUN_CODE_MODEL`) |
 | `--base-url` | OpenAI-compatible endpoint |
 | `--check` | contract command, exit 0 = passed |

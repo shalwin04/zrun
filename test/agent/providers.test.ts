@@ -118,6 +118,10 @@ test('cli: arg parsing and provider selection', () => {
   assert.match(String(makeProvider(ok, {})), /OPENAI_API_KEY/);
   assert.equal(typeof makeProvider(ok, { ANTHROPIC_API_KEY: 'k' }), 'object');
   assert.equal(typeof makeProvider({ ...ok, baseUrl: 'http://localhost:11434/v1' }, {}), 'object');
+  const g = makeProvider(ok, { GEMINI_API_KEY: 'g' });
+  assert.ok(typeof g === 'object' && g.name === 'openai:m');
+  assert.equal(typeof makeProvider({ ...ok, provider: 'gemini' }, { GOOGLE_API_KEY: 'g' }), 'object');
+  assert.match(String(makeProvider({ ...ok, provider: 'gemini' }, {})), /GEMINI_API_KEY/);
   assert.match(String(makeProvider({ ...ok, model: undefined }, { ANTHROPIC_API_KEY: 'k' })), /model is required/);
 });
 
