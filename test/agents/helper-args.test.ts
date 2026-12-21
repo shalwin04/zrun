@@ -24,11 +24,18 @@ test('each helper takes its own model; lean can be turned off', () => {
   assert.deepEqual(helperClaudeArgs('tester', c), ['--model', 'haiku']);
 });
 
+test('helpers.tools lean gives each helper a small built-in tool set', () => {
+  const c = cfg({ helpers: { lean: 'off', tools: 'lean' } });
+  assert.deepEqual(helperClaudeArgs('reviewer', c), ['--tools', 'Read,Grep,Glob,Bash']);
+  assert.deepEqual(helperClaudeArgs('tester', c), ['--tools', 'Read,Grep,Glob,Bash,Edit,Write']);
+  assert.deepEqual(helperClaudeArgs('builder', c), []);
+});
+
 test('model settings are validated and sanitized', () => {
   assert.equal(parseValue('tester.model', 'haiku'), 'haiku');
   assert.equal(parseValue('review.model', 'claude-sonnet-4-6[1m]'), 'claude-sonnet-4-6[1m]');
   assert.equal(parseValue('tester.model', ''), '');
   assert.throws(() => parseValue('tester.model', 'a b; rm -rf /'));
   assert.deepEqual(sanitize({ tester: { model: 'x y' }, helpers: { lean: 'off' } }), { tester: {}, helpers: { lean: 'off' } });
-  assert.ok(configKeys().includes('review.model') && configKeys().includes('helpers.lean'));
+  assert.ok(configKeys().includes('review.model') && configKeys().includes('helpers.lean') && configKeys().includes('helpers.tools'));
 });

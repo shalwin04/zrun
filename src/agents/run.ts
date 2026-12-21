@@ -106,13 +106,14 @@ export function codexHookArgs(node: string, cli: string): string[] {
 }
 
 /**
- * Extra claude flags for the reviewer and tester sessions: the configured model, and (helpers.lean) only zrun's own MCP server,
+ * Extra claude flags for the reviewer and tester sessions: the configured model, (helpers.lean) only zrun's own MCP server, (helpers.tools) a small set of built-in tools,
  * so the other MCP servers' tool definitions do not ride along on every call of a session that never uses them. Builders get none.
  */
 export function helperClaudeArgs(role: string, cfg: Pick<Config, 'review' | 'tester' | 'helpers'>): string[] {
   if (role !== 'reviewer' && role !== 'tester') return [];
   const model = role === 'reviewer' ? cfg.review.model : cfg.tester.model;
-  return [...(model ? ['--model', model] : []), ...(cfg.helpers.lean === 'on' ? ['--strict-mcp-config'] : [])];
+  const tools = cfg.helpers.tools === 'lean' ? ['--tools', role === 'reviewer' ? 'Read,Grep,Glob,Bash' : 'Read,Grep,Glob,Bash,Edit,Write'] : [];
+  return [...(model ? ['--model', model] : []), ...(cfg.helpers.lean === 'on' ? ['--strict-mcp-config'] : []), ...tools];
 }
 
 /** The tmux pane this process runs in, if any. tmux sets TMUX (socket path first) and TMUX_PANE. */
