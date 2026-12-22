@@ -33,6 +33,7 @@ export const readTool: Tool = {
     const lines = fs.readFileSync(safePath(ctx.root, a.path, ctx.allowOutside), 'utf8').split('\n');
     const s = Math.max(1, Number(a.start ?? 1));
     const e = Math.min(lines.length, Number(a.end ?? lines.length));
+    if (s > e) return { text: `empty range: start ${s} is after end ${e} (file has ${lines.length} lines)`, isError: true };
     return { text: lines.slice(s - 1, e).map((l, i) => `${s + i}#${lineHash(l)}|${l}`).join('\n') };
   },
 };
@@ -67,9 +68,12 @@ export const editTool: Tool = {
   },
 };
 
+/** Directories that are build output, caches or dependencies: never useful to search, and large. */
+export const SKIP_DIRS = new Set(['.git', 'node_modules', '.next', 'dist', 'build', 'out', 'coverage', '.turbo', '.cache', '__pycache__', '.venv', 'venv', 'target', '.pytest_cache', '.DS_Store']);
+
 const walk = (dir: string, out: string[], root: string): void => {
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (ent.name === '.git' || ent.name === 'node_modules') continue;
+    if (SKIP_DIRS.has(ent.name)) continue;
     const p = path.join(dir, ent.name);
     if (ent.isDirectory()) walk(p, out, root);
     else if (ent.isFile()) out.push(path.relative(root, p));
@@ -78,7 +82,7 @@ const walk = (dir: string, out: string[], root: string): void => {
 
 export const findTool: Tool = {
   name: 'find',
-  description: 'List files whose path contains the given substring (empty = all files). Skips .git and node_modules.',
+  description: 'List files whose path contains the given substring (empty = all files). Skips build output and dependency directories (.git, node_modules, .next, dist, build...).',
   schema: { type: 'object', properties: { contains: { type: 'string' } } },
   async run(a, ctx) {
     const all: string[] = [];

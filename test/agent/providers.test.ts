@@ -4,7 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { anthropicProvider, openaiProvider, toAnthropicMessages, toOpenAIMessages, runLoop, defaultTools, applyContext, buildLedger, estimateTokens, parseCodeArgs, makeProvider, runCode, inspectLog, type Message } from '../../src/agent/index.js';
+import { anthropicProvider, openaiProvider, toAnthropicMessages, toOpenAIMessages, runLoop, defaultTools, applyContext, buildLedger, estimateTokens, parseCodeArgs, makeProvider, runCode, inspectLog, noNewFailures, type Message } from '../../src/agent/index.js';
 
 const rm = (d: string) => fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 
@@ -201,5 +201,25 @@ test('bash guard refuses installs unless inside a container', async () => {
     const open = defaultTools([], { guardInstalls: false }).find((t) => t.name === 'bash')!;
     const r2 = await open.run({ command: 'echo npm install' }, { root: d });
     assert.ok(!r2.isError);
+  } finally { rm(d); }
+});
+
+test('baseline: same failure passes, a new failure does not', () => {
+  const before = '\u001b[31mFAIL\u001b[0m tests/A.test.tsx (47 tests) 2518ms\nAssertionError: expected 0 to be greater than 0\n';
+  assert.ok(noNewFailures(before, 'FAIL tests/A.test.tsx (48 tests) 2790ms\nAssertionError: expected 0 to be greater than 0\n'));
+  assert.ok(!noNewFailures(before, 'FAIL tests/A.test.tsx (48 tests) 9ms\nFAIL tests/B.test.tsx\nAssertionError: expected 0 to be greater than 0\n'));
+});
+
+test('grep and find skip build output; read rejects backwards ranges', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'zc-'));
+  try {
+    fs.mkdirSync(path.join(d, '.next'));
+    fs.writeFileSync(path.join(d, '.next', 'x.js'), 'export const needle = 1');
+    fs.writeFileSync(path.join(d, 'a.ts'), 'export const needle = 2\nline2');
+    const [read, , find, grep] = defaultTools();
+    assert.equal((await grep!.run({ pattern: 'needle' }, { root: d })).text, 'a.ts:1:export const needle = 2');
+    assert.equal((await find!.run({}, { root: d })).text, 'a.ts');
+    const r = await read!.run({ path: 'a.ts', start: 2, end: 1 }, { root: d });
+    assert.ok(r.isError);
   } finally { rm(d); }
 });
