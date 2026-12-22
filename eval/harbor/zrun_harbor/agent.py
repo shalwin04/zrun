@@ -83,6 +83,9 @@ class ZrunCodeAgent(BaseInstalledAgent):
         provider, base_url, key_var = PROVIDERS.get(prefix, ("openai", None, "OPENAI_API_KEY"))
         if key_var in os.environ:
             env["ZRUN_API_KEY"] = os.environ[key_var]
+        if "ZRUN_API_KEY" not in env and not any(k in env for k in KEYS):
+            # fail here, with the reason, instead of a trial that scores 0 after the agent exits on a missing key
+            raise RuntimeError(f"{key_var} is not set in the environment of the harbor process; export it before `harbor run`")
         args = [
             "zrun", "code", shlex.quote(instruction),
             "--provider", provider,
