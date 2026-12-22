@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { costOf, parsePrice, runLoop, scriptedProvider, replayProvider, defaultTools, capOutput, lineHash, safePath, zeroUsage, type AgentEvent, type ProviderResponse } from '../../src/agent/index.js';
+import { VERIFY_PROMPT, costOf, parsePrice, runLoop, scriptedProvider, replayProvider, defaultTools, capOutput, lineHash, safePath, zeroUsage, type AgentEvent, type ProviderResponse } from '../../src/agent/index.js';
 
 const rm = (d: string) => fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'zagent-'));
@@ -146,5 +146,19 @@ test('cost: price parsing, cost math and dollar budget', async () => {
     const r = await runLoop({ ...base(d), provider: scriptedProvider(steps), price: { input: 1, output: 1 }, budget: { maxCost: 2.5 } });
     assert.equal(r.ending, 'budget-out');
     assert.equal(r.calls, 3);
+  } finally { rm(d); }
+});
+
+test('verify: one extra round before the run may end', async () => {
+  const d = tmp();
+  try {
+    const events: AgentEvent[] = [];
+    const r = await runLoop({ ...base(d), verify: true, provider: scriptedProvider([end('done'), call('v', 'find', {}), end('checked')]), log: (e) => events.push(e) });
+    assert.equal(r.ending, 'done');
+    assert.equal(r.calls, 3);
+    assert.ok(r.messages.some((m) => m.role === 'user' && m.text === VERIFY_PROMPT));
+    assert.equal(events.filter((e) => e.kind === 'verify').length, 1);
+    const off = await runLoop({ ...base(d), provider: scriptedProvider([end('done')]) });
+    assert.equal(off.calls, 1);
   } finally { rm(d); }
 });

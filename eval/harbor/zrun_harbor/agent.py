@@ -7,7 +7,7 @@ need small fixes. Run it with the package on PYTHONPATH:
 
 Host environment: the provider key (ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY), ZRUN_NPM_SPEC (what to
 npm-install in the container, default @zlock/zrun@next), and optional limits: ZRUN_EVAL_MAX_CALLS, ZRUN_EVAL_MAX_MINUTES,
-ZRUN_EVAL_PRICE ("in,out[,cacheRead[,cacheWrite]]" dollars per million tokens) with ZRUN_EVAL_MAX_COST.
+ZRUN_EVAL_VERIFY=1 (add the verification round), ZRUN_EVAL_PRICE ("in,out[,cacheRead[,cacheWrite]]" dollars per million tokens) with ZRUN_EVAL_MAX_COST.
 """
 
 import json
@@ -96,6 +96,8 @@ class ZrunCodeAgent(BaseInstalledAgent):
             "--max-calls", shlex.quote(os.environ.get("ZRUN_EVAL_MAX_CALLS", "120")),
             "--max-minutes", shlex.quote(os.environ.get("ZRUN_EVAL_MAX_MINUTES", "25")),
         ]
+        if os.environ.get("ZRUN_EVAL_VERIFY") == "1":
+            args.append("--verify")
         if base_url:
             args += ["--base-url", shlex.quote(base_url)]
         price = valid_price(os.environ.get("ZRUN_EVAL_PRICE"))

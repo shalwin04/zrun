@@ -114,6 +114,8 @@ test('cli: arg parsing and provider selection', () => {
   assert.ok(typeof a !== 'string' && a.task === 'fix the bug' && a.check === 'npm test' && a.maxCalls === 5);
   assert.equal(parseCodeArgs(['--model', 'm']), 'a task is required');
   assert.match(String(parseCodeArgs(['x', '--nope', '1'])), /unknown option/);
+  const v = parseCodeArgs(['t', '--model', 'm', '--verify']);
+  assert.ok(typeof v !== 'string' && v.verify === true);
   const ok = parseCodeArgs(['t', '--model', 'm']) as any;
   assert.match(String(makeProvider(ok, {})), /OPENAI_API_KEY/);
   assert.equal(typeof makeProvider(ok, { ANTHROPIC_API_KEY: 'k' }), 'object');

@@ -12,6 +12,9 @@ export interface Budget {
   maxCost?: number;
 }
 
+/** Sent once, when the model first says it is done: a generic check from the outside before the run ends. */
+export const VERIFY_PROMPT = `Before you finish, verify the work from the outside. Re-read the original task and list each explicit requirement. For each one, run a command that checks it the way a user or an automated test would: call the code from a fresh process, with plausible call forms (positional and named arguments), and check the files and outputs the task names. Fix anything that fails. If everything holds, reply with a short summary.`;
+
 export interface RunOptions {
   provider: Provider;
   tools: Tool[];
@@ -33,6 +36,8 @@ export interface RunOptions {
    */
   gate?: () => Promise<string | null>;
   gateRetries?: number;
+  /** One verification round before the run may end (see VERIFY_PROMPT). Off by default; it costs a few extra calls. */
+  verify?: boolean;
   /** Context trimming policy (stub old output, then a deterministic ledger). Off when undefined. */
   context?: ContextPolicy;
   /** Notes the model saved with the note tool; carried through compaction. */
@@ -61,6 +66,7 @@ export async function runLoop(o: RunOptions): Promise<RunResult> {
   const log = o.log ?? (() => {});
   let calls = 0;
   let gateTries = 0;
+  let verified = false;
   let lastSig = '';
   let repeats = 0;
 
@@ -105,6 +111,12 @@ export async function runLoop(o: RunOptions): Promise<RunResult> {
     messages.push({ role: 'assistant', text: res.text, calls: res.calls.length ? res.calls : undefined });
 
     if (res.calls.length === 0) {
+      if (o.verify && !verified) {
+        verified = true;
+        log({ kind: 'verify', n });
+        messages.push({ role: 'user', text: VERIFY_PROMPT });
+        continue;
+      }
       // the model considers itself done: the contract decides
       if (!o.gate) return finish('done');
       const failure = await o.gate();

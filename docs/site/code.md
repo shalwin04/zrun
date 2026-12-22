@@ -34,6 +34,7 @@ Keys come from the environment only: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEM
 | `--model` | model id (or set `ZRUN_CODE_MODEL`) |
 | `--base-url` | OpenAI-compatible endpoint |
 | `--check` | contract command, exit 0 = passed |
+| `--verify` | before finishing, the model re-checks the task from the outside (one extra round of calls) |
 | `--baseline` | if `--check` already fails before the run, pass when it fails no worse (same failures, nothing new) |
 | `--max-calls`, `--max-tokens`, `--max-minutes` | budgets (60, 2000000, 30) |
 | `--price` | dollars per million tokens, `in,out[,cacheRead[,cacheWrite]]`; shows the run's cost |

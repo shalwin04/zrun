@@ -20,6 +20,7 @@ export const CODE_HELP = `zrun code: a coding agent loop (API key; no subscripti
   --model <name>                model id (required unless ZRUN_CODE_MODEL is set)
   --base-url <url>              OpenAI-compatible endpoint (OpenRouter, Ollama, vLLM, Gemini compat...)
   --check "<command>"           the contract: the run only counts as passed when this exits 0
+  --verify                      before finishing, make the model re-check the task from the outside (one extra round)
   --baseline                    if --check already fails before the run, it passes when it fails no worse (same failures, nothing new)
   --max-calls <n>               model call budget (default 60)
   --max-tokens <n>              total token budget (default 2000000)
@@ -56,13 +57,14 @@ export interface CodeArgs {
   maxCost: number;
   allowOutside: boolean;
   baseline: boolean;
+  verify: boolean;
   cwd: string;
   log?: string;
   system?: string;
 }
 
 export function parseCodeArgs(argv: string[]): CodeArgs | string {
-  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, baseline: false, cwd: process.cwd() };
+  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, baseline: false, verify: false, cwd: process.cwd() };
   const num = (v: string | undefined, name: string): number | string => {
     const n = Number(v);
     return v !== undefined && Number.isFinite(n) && n >= 0 ? n : `${name} needs a non-negative number`;
@@ -76,6 +78,10 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
     }
     if (k === '--allow-outside') {
       a.allowOutside = true;
+      continue;
+    }
+    if (k === '--verify') {
+      a.verify = true;
       continue;
     }
     if (k === '--baseline') {
@@ -256,6 +262,7 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
     task,
     root: a.cwd,
     allowOutside: a.allowOutside,
+    verify: a.verify,
     budget: { maxCalls: a.maxCalls || undefined, maxTokens: a.maxTokens || undefined, maxMs: a.maxMinutes ? a.maxMinutes * 60_000 : undefined, maxCost: a.maxCost || undefined },
     price: a.price,
     context: a.context ? { softTokens: a.context, keepRecent: 12 } : undefined,
