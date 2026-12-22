@@ -1,6 +1,7 @@
 name: release
-# Push a tag like v0.2.0 (or v0.2.0-beta.1) to build binaries and a draft GitHub release, and publish to npm with provenance.
+# Push a tag like v0.2.0 (or v0.2.0-beta.1) to publish to npm with provenance, create a draft GitHub release, and build binaries.
 # Nothing is published until the tag is pushed by a maintainer. The release is created as a draft: review it, then publish it.
+# npm and the binaries are independent: a binary build that is slow or stuck waiting for a runner does not block the npm publish.
 on:
   push:
     tags: ['v*']
@@ -9,7 +10,35 @@ permissions:
   contents: read
 
 jobs:
+  npm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write # npm provenance
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, registry-url: 'https://registry.npmjs.org' }
+      - run: npm ci
+      - name: Check the tag matches package.json
+        run: test "v$(node -p "require('./package.json').version")" = "${GITHUB_REF_NAME}"
+      - run: npm test
+      - name: Publish to npm (pre-releases go to the next tag)
+        run: |
+          if echo "${GITHUB_REF_NAME}" | grep -q -- '-'; then TAG=next; else TAG=latest; fi
+          npm publish --provenance --access public --tag "$TAG"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Create the draft GitHub release (binaries are attached as they finish)
+        run: |
+          PRE=""; if echo "${GITHUB_REF_NAME}" | grep -q -- '-'; then PRE="--prerelease"; fi
+          gh release create "${GITHUB_REF_NAME}" --draft $PRE --title "${GITHUB_REF_NAME}" --notes "See CHANGELOG.md."
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   binaries:
+    needs: npm
     strategy:
       fail-fast: false
       matrix:
@@ -20,14 +49,14 @@ jobs:
           - { os: macos-15-intel, name: darwin-x64 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run build:binary
-      - name: Check the tag matches package.json
-        run: test "v$(node -p "require('./package.json').version")" = "${GITHUB_REF_NAME}"
       - name: Smoke test and checksum
         run: |
           cd dist-bin
@@ -35,34 +64,7 @@ jobs:
           mv zrun-linux-* zrun 2>/dev/null || mv zrun-darwin-* zrun
           tar -czf "zrun-${{ matrix.name }}.tar.gz" zrun
           shasum -a 256 "zrun-${{ matrix.name }}.tar.gz" > "zrun-${{ matrix.name }}.tar.gz.sha256"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: zrun-${{ matrix.name }}
-          path: dist-bin/zrun-${{ matrix.name }}.tar.gz*
-
-  release:
-    needs: binaries
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      id-token: write # npm provenance
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 22, registry-url: 'https://registry.npmjs.org' }
-      - uses: actions/download-artifact@v4
-        with: { path: artifacts, merge-multiple: true }
-      - run: npm ci
-      - run: npm test
-      - name: Publish to npm (pre-releases go to the next tag)
-        run: |
-          if echo "${GITHUB_REF_NAME}" | grep -q -- '-'; then TAG=next; else TAG=latest; fi
-          npm publish --provenance --access public --tag "$TAG"
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-      - name: Draft GitHub release with the binaries
-        run: |
-          PRE=""; if echo "${GITHUB_REF_NAME}" | grep -q -- '-'; then PRE="--prerelease"; fi
-          gh release create "${GITHUB_REF_NAME}" artifacts/* --draft $PRE --title "${GITHUB_REF_NAME}" --notes "See CHANGELOG.md."
+      - name: Attach to the draft release
+        run: gh release upload "${GITHUB_REF_NAME}" dist-bin/zrun-${{ matrix.name }}.tar.gz dist-bin/zrun-${{ matrix.name }}.tar.gz.sha256 --clobber
         env:
           GH_TOKEN: ${{ github.token }}
