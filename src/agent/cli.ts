@@ -38,6 +38,7 @@ Exit code: 0 passed or done, 1 failed (budget, stuck, gate), 2 usage error.
 
 export const SYSTEM_PROMPT = `You are a coding agent working in a project directory. Make the requested change with the smallest correct edit.
 Work like this: look before you edit (find, grep, read), edit with the edit tool using the line hashes read gives you, then run the project's tests or checks with bash. If a check fails, read the failure and fix the cause; do not weaken or delete tests to make them pass.
+Prefer testing code that already exists; add new source code only if the task needs it, and do not edit package.json, lockfiles or config to make a check pass.
 Keep tool output small: read ranges, narrow greps, pipe long command output through head or tail. Save decisions you will need later with the note tool.
 When the work is done, stop calling tools and say what you changed in one or two sentences.`;
 
@@ -170,10 +171,16 @@ const normalize = (out: string): Set<string> =>
       .filter(Boolean),
   );
 
-/** True when every line of the current failing output also appeared in the baseline's (numbers and timings ignored): the failure is the same one as before, nothing new. */
+/** Lines that look like a failure report (a passing test line is not one, so adding a passing test never counts as a regression). */
+const FAILURE_LINE = /fail|error|✗|×|✕|❯|assert|expected|exception|panic|traceback|not ok/i;
+
+/**
+ * True when every failure-looking line of the current output also appeared in the baseline's (numbers and timings ignored):
+ * the failures are the ones that were already there, nothing new. A heuristic, which is why --baseline is opt-in.
+ */
 export function noNewFailures(baseline: string, current: string): boolean {
   const b = normalize(baseline);
-  for (const l of normalize(current)) if (!b.has(l)) return false;
+  for (const l of normalize(current)) if (FAILURE_LINE.test(l) && !b.has(l)) return false;
   return true;
 }
 

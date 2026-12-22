@@ -207,6 +207,7 @@ test('bash guard refuses installs unless inside a container', async () => {
 test('baseline: same failure passes, a new failure does not', () => {
   const before = '\u001b[31mFAIL\u001b[0m tests/A.test.tsx (47 tests) 2518ms\nAssertionError: expected 0 to be greater than 0\n';
   assert.ok(noNewFailures(before, 'FAIL tests/A.test.tsx (48 tests) 2790ms\nAssertionError: expected 0 to be greater than 0\n'));
+  assert.ok(noNewFailures(before, before + '✓ tests/new.test.ts (1 test) 1ms\n'));
   assert.ok(!noNewFailures(before, 'FAIL tests/A.test.tsx (48 tests) 9ms\nFAIL tests/B.test.tsx\nAssertionError: expected 0 to be greater than 0\n'));
 });
 
