@@ -175,3 +175,31 @@ test('inspect renders a recorded run', () => {
   assert.match(t, /-> a.txt/);
   assert.match(t, /END budget-out/);
 });
+
+test('cli: contract is checked before the run and a failing baseline is told to the model', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'zc-'));
+  try {
+    const s = await server(() => ({ json: { choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1 } } }));
+    let err = '';
+    await runCode(['do it', '--model', 'm', '--base-url', s.url, '--cwd', d, '--check', 'echo missing script >&2; exit 1', '--max-calls', '1', '--log', path.join(d, 'l.jsonl')], { out: () => {}, err: (x) => (err += x) }, { OPENAI_API_KEY: 'k' });
+    s.close();
+    assert.match(err, /contract fails before any change/);
+    const first = s.seen[0].body.messages.find((m: any) => m.role === 'user').content;
+    assert.match(first, /Before you started it failed/);
+    assert.match(first, /missing script/);
+  } finally { rm(d); }
+});
+
+test('bash guard refuses installs unless inside a container', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'zc-'));
+  try {
+    const guarded = defaultTools([], { guardInstalls: true }).find((t) => t.name === 'bash')!;
+    const r = await guarded.run({ command: 'npm install left-pad' }, { root: d });
+    assert.ok(r.isError && r.text.startsWith('refused'));
+    const ok = await guarded.run({ command: 'echo fine' }, { root: d });
+    assert.ok(!ok.isError);
+    const open = defaultTools([], { guardInstalls: false }).find((t) => t.name === 'bash')!;
+    const r2 = await open.run({ command: 'echo npm install' }, { root: d });
+    assert.ok(!r2.isError);
+  } finally { rm(d); }
+});

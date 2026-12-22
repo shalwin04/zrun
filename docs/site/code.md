@@ -17,6 +17,9 @@ zrun code "fix the failing parser test" --model <model> --check "npm test"
 - **Stuck runs end.** The same tool call repeated several times in a row ends the run as stuck.
 - **Edits are checked.** The model reads lines with a short hash and an edit only applies if those lines are still what it saw.
 - **Output is capped.** Long tool output keeps its head and tail, and old output is trimmed from the history once it grows past `--context` tokens (default 60000), with a plain ledger of what was done so far.
+- **The contract is checked before the run.** If `--check` already fails, you see the failure at once and the model is told, so a contract that cannot pass (for example a missing `npm test` script) is caught in the first call instead of the twentieth.
+- **No unprompted installs.** Package installs and `sudo` are refused unless you pass `--allow-outside`, which is meant for throwaway containers.
+- **Runs can be read back.** `zrun code inspect last` prints one line per model call and tool result.
 - **Every run is recorded** as a JSONL event log that can be replayed without calling a model.
 
 ## Providers and keys

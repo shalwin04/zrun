@@ -188,16 +188,26 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
   }
   const logFile = a.log ?? path.join(dataDir(), 'code-runs', `${new Date().toISOString().replace(/[:.]/g, '-')}.jsonl`);
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
+  let task = a.task;
+  if (a.check) {
+    // run the contract once before any work: a contract that cannot pass is worth knowing about before 20 model calls are spent
+    const base = await contractGate(a.check, a.cwd)();
+    if (base === null) io.err(`note: \`${a.check}\` already passes before any change; the task may need a failing check first\n`);
+    else {
+      io.err(`contract fails before any change:\n${base.split('\n').slice(0, 6).join('\n')}\n`);
+      task = `${a.task}\n\nThe contract command is \`${a.check}\`. Before you started it failed with:\n${base.slice(0, 1500)}\nIf that failure is about the command itself (for example a missing script), say so and propose the right command instead of guessing.`;
+    }
+  }
   const notes: string[] = [];
   const t0 = Date.now();
   const ctl = new AbortController();
   process.once('SIGINT', () => ctl.abort());
   const r = await runLoop({
     provider,
-    tools: defaultTools(notes),
+    tools: defaultTools(notes, { guardInstalls: !a.allowOutside }),
     notes,
     system: a.system ? `${SYSTEM_PROMPT}\n\n${a.system}` : SYSTEM_PROMPT,
-    task: a.task,
+    task,
     root: a.cwd,
     allowOutside: a.allowOutside,
     budget: { maxCalls: a.maxCalls || undefined, maxTokens: a.maxTokens || undefined, maxMs: a.maxMinutes ? a.maxMinutes * 60_000 : undefined, maxCost: a.maxCost || undefined },
