@@ -48,6 +48,18 @@ NODE_INSTALL = (
 )
 
 
+def valid_price(raw: str | None) -> str | None:
+    """A usable "in,out[,cacheRead[,cacheWrite]]" string, else None (a placeholder such as <in>,<out> is ignored with a warning)."""
+    if not raw:
+        return None
+    try:
+        parts = [float(x) for x in raw.split(",")]
+    except ValueError:
+        print(f"ZRUN_EVAL_PRICE={raw!r} is not numbers; ignoring it (no cost shown, no dollar cap)")
+        return None
+    return raw if 2 <= len(parts) <= 4 else None
+
+
 class ZrunCodeAgent(BaseInstalledAgent):
     @staticmethod
     def name() -> str:
@@ -78,15 +90,16 @@ class ZrunCodeAgent(BaseInstalledAgent):
             "--cwd", '"$PWD"',
             "--allow-outside",  # the container is the sandbox
             "--log", LOG_FILE,
-            "--max-calls", os.environ.get("ZRUN_EVAL_MAX_CALLS", "120"),
-            "--max-minutes", os.environ.get("ZRUN_EVAL_MAX_MINUTES", "25"),
+            "--max-calls", shlex.quote(os.environ.get("ZRUN_EVAL_MAX_CALLS", "120")),
+            "--max-minutes", shlex.quote(os.environ.get("ZRUN_EVAL_MAX_MINUTES", "25")),
         ]
         if base_url:
-            args += ["--base-url", base_url]
-        if os.environ.get("ZRUN_EVAL_PRICE"):
-            args += ["--price", os.environ["ZRUN_EVAL_PRICE"]]
+            args += ["--base-url", shlex.quote(base_url)]
+        price = valid_price(os.environ.get("ZRUN_EVAL_PRICE"))
+        if price:
+            args += ["--price", shlex.quote(price)]  # quoted: an unquoted "<in>,<out>" is a shell redirect
             if os.environ.get("ZRUN_EVAL_MAX_COST"):
-                args += ["--max-cost", os.environ["ZRUN_EVAL_MAX_COST"]]
+                args += ["--max-cost", shlex.quote(os.environ["ZRUN_EVAL_MAX_COST"])]
         await self.exec_as_agent(environment, command=f"mkdir -p {LOG_DIR}", env=env)
         # a run that ends on a budget exits 1; that is a result, not a harness error, so the verifier still runs
         await self.exec_as_agent(environment, command=" ".join(args) + f" 2>&1 | tee {LOG_DIR}/zrun-code.out || true", env=env)
@@ -111,7 +124,7 @@ class ZrunCodeAgent(BaseInstalledAgent):
         context.n_input_tokens = inp
         context.n_output_tokens = outp
         context.n_cache_tokens = cache_read + cache_write
-        price = os.environ.get("ZRUN_EVAL_PRICE")
+        price = valid_price(os.environ.get("ZRUN_EVAL_PRICE"))
         if price:
             p = [float(x) for x in price.split(",")]
             while len(p) < 4:
