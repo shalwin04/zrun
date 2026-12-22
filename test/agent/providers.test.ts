@@ -148,3 +148,19 @@ test('cli: full run edits a file and the check gates it', async () => {
     fs.rmSync(log, { force: true });
   } finally { rm(d); }
 });
+
+test('openai provider echoes provider extras (Gemini thought signature) back on the next turn', async () => {
+  const sig = { google: { thought_signature: 'SIG123' } };
+  const s = await server((_b, _u, n) =>
+    n === 1
+      ? { json: { choices: [{ message: { content: null, tool_calls: [{ id: 'c1', extra_content: sig, function: { name: 'find', arguments: '{}' } }] }, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 1, completion_tokens: 1 } } }
+      : { json: { choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1 } } },
+  );
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'zc-'));
+  try {
+    const r = await runLoop({ provider: openaiProvider({ model: 'm', baseUrl: s.url }), tools: defaultTools(), system: 's', task: 't', root: d });
+    assert.equal(r.ending, 'done');
+    const sent = s.seen[1].body.messages.find((m: any) => m.tool_calls);
+    assert.deepEqual(sent.tool_calls[0].extra_content, sig);
+  } finally { s.close(); rm(d); }
+});

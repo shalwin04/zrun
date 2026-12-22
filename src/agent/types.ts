@@ -4,6 +4,8 @@ export interface ToolCall {
   id: string;
   name: string;
   args: Record<string, unknown>;
+  /** Provider-specific data that must go back unchanged on the next turn (e.g. Gemini's thought signature). Opaque to the loop. */
+  meta?: Record<string, unknown>;
 }
 
 export type Message =
