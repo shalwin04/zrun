@@ -4,7 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { anthropicProvider, openaiProvider, toAnthropicMessages, toOpenAIMessages, runLoop, defaultTools, applyContext, buildLedger, estimateTokens, parseCodeArgs, makeProvider, runCode, type Message } from '../../src/agent/index.js';
+import { anthropicProvider, openaiProvider, toAnthropicMessages, toOpenAIMessages, runLoop, defaultTools, applyContext, buildLedger, estimateTokens, parseCodeArgs, makeProvider, runCode, inspectLog, type Message } from '../../src/agent/index.js';
 
 const rm = (d: string) => fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 
@@ -163,4 +163,15 @@ test('openai provider echoes provider extras (Gemini thought signature) back on 
     const sent = s.seen[1].body.messages.find((m: any) => m.tool_calls);
     assert.deepEqual(sent.tool_calls[0].extra_content, sig);
   } finally { s.close(); rm(d); }
+});
+
+test('inspect renders a recorded run', () => {
+  const t = inspectLog([
+    { kind: 'response', n: 1, response: { calls: [{ id: 'a', name: 'find', args: {} }], usage: { input: 5, output: 1, cacheRead: 0, cacheWrite: 0 }, stop: 'tool_use' } },
+    { kind: 'tool', n: 1, call: { id: 'a', name: 'find', args: {} }, text: 'a.txt', ms: 3 },
+    { kind: 'end', ending: 'budget-out', usage: { input: 5, output: 1, cacheRead: 0, cacheWrite: 0 }, calls: 1, reason: '1 model calls' },
+  ]);
+  assert.match(t, /#1 model: find/);
+  assert.match(t, /-> a.txt/);
+  assert.match(t, /END budget-out/);
 });

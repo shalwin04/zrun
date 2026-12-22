@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { dataDir } from '../core/paths.js';
 import { anthropicProvider } from './anthropic.js';
 import { openaiProvider } from './openai.js';
-import { jsonlSink } from './log.js';
+import { jsonlSink, readEvents, type AgentEvent } from './log.js';
 import { runLoop } from './loop.js';
 import { defaultTools } from './tools/index.js';
 import { costOf, parsePrice, totalTokens, type Price, type Provider } from './types.js';
@@ -14,6 +14,7 @@ export const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta
 export const CODE_HELP = `zrun code: a coding agent loop (API key; no subscription login)
 
   zrun code "<task>" [options]
+  zrun code inspect <log>       show what a run did, call by call (newest log: zrun code inspect last)
 
   --provider anthropic|openai|gemini   default: anthropic if ANTHROPIC_API_KEY is set, else gemini if GEMINI_API_KEY is set, else openai
   --model <name>                model id (required unless ZRUN_CODE_MODEL is set)
@@ -139,10 +140,37 @@ export function contractGate(cmd: string, cwd: string): () => Promise<string | n
     });
 }
 
+/** One line per model call and tool call, so a run that went wrong can be read at a glance. */
+export function inspectLog(events: AgentEvent[]): string {
+  const out: string[] = [];
+  const short = (x: string, n: number) => x.replace(/\s+/g, ' ').slice(0, n);
+  for (const e of events) {
+    if (e.kind === 'response') {
+      const u = e.response.usage;
+      out.push(`#${e.n} model: ${e.response.calls.length ? e.response.calls.map((c) => `${c.name}(${short(JSON.stringify(c.args), 70)})`).join(', ') : `text: ${short(e.response.text ?? '', 100)}`}  [in ${u.input} out ${u.output} cached ${u.cacheRead}]`);
+    } else if (e.kind === 'tool') out.push(`   -> ${e.isError ? 'ERROR ' : ''}${short(e.text, 110)} (${e.ms}ms)`);
+    else if (e.kind === 'context') out.push(`   context trimmed (stage ${e.stage})`);
+    else if (e.kind === 'gate') out.push(`   contract ${e.ok ? 'passed' : 'FAILED: ' + short(e.text ?? '', 140)}`);
+    else if (e.kind === 'end') out.push(`END ${e.ending}${e.reason ? ` (${e.reason})` : ''}`);
+  }
+  return out.join('\n') + '\n';
+}
+
 export async function runCode(argv: string[], io: { out: (s: string) => void; err: (s: string) => void } = { out: (s) => process.stdout.write(s), err: (s) => process.stderr.write(s) }, env: NodeJS.ProcessEnv = process.env): Promise<number> {
   if (argv.length === 0 || argv[0] === '--help' || argv[0] === '-h') {
     io.out(CODE_HELP);
     return argv.length === 0 ? 2 : 0;
+  }
+  if (argv[0] === 'inspect') {
+    let f = argv[1];
+    const dir = path.join(dataDir(), 'code-runs');
+    if (f === 'last' || !f) f = fs.existsSync(dir) ? fs.readdirSync(dir).filter((x) => x.endsWith('.jsonl')).sort().map((x) => path.join(dir, x)).pop() : undefined;
+    if (!f || !fs.existsSync(f)) {
+      io.err('zrun code inspect: no log found\n');
+      return 2;
+    }
+    io.out(inspectLog(readEvents(f)));
+    return 0;
   }
   const a = parseCodeArgs(argv);
   if (typeof a === 'string') {
