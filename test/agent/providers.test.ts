@@ -226,3 +226,14 @@ test('grep and find skip build output; read rejects backwards ranges', async () 
     assert.ok(r.isError);
   } finally { rm(d); }
 });
+
+test('a spending-cap 429 is not retried, an ordinary one is', async () => {
+  const cap = await server(() => ({ status: 429, json: { error: { message: 'Your project is temporarily rate-limited to prevent exceeding its monthly spending cap.' } } }));
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'zc-'));
+  try {
+    const r = await runLoop({ provider: openaiProvider({ model: 'm', baseUrl: cap.url, baseDelayMs: 1 }), tools: [], system: 's', task: 't', root: d });
+    assert.equal(r.ending, 'error');
+    assert.match(r.reason ?? '', /budget exhausted/);
+    assert.equal(cap.seen.length, 1);
+  } finally { cap.close(); rm(d); }
+});
