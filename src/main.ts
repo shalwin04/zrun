@@ -20,6 +20,7 @@ import { fmtTokens } from './core/usage.js';
 import { createWorkspace, currentBranch, integrate, listWorkspaces, pruneWorkspaces, removeWorkspace, syncWorkspace } from './workspace/workspace.js';
 import { runHarnessCommand } from './harness/cli.js';
 import { runBoard } from './board/tui.js';
+import { runCode } from './agent/cli.js';
 import { version } from './version.js';
 import { applyAutonomy, autonomyFor, nearestAutonomy, AUTONOMY_LEVELS, type Autonomy } from './core/autonomy.js';
 import type { Receipt } from './board/types.js';
@@ -56,6 +57,7 @@ const HELP = `zrun: coordinate coding agents on one project
   zrun note <text>                       leave a note for the agents
   zrun brief <text|@file>                set the project brief shown to every agent
   zrun state                             show the saved working state
+  zrun code "<task>" --model <m> [--check "<cmd>"]  built-in coding agent loop (API key)
   zrun setup [--yes]                     choose review settings (also runs on first use)
   zrun config [show|get|set|review|tester|notify]  view or change settings (--project for this project only)
   zrun tester <off|auto>                 tester agent: off, or write and run tests before every review
@@ -315,6 +317,8 @@ async function main(argv: string[]): Promise<number> {
       console.log(rest.includes('--json') ? JSON.stringify(rep, null, 2) : renderReport(rep, sinceArg ? `last ${sinceArg}` : 'all time'));
       return 0;
     }
+    case 'code':
+      return runCode(rest);
     case 'harness':
     case 'task':
     case 'checkpoints':

@@ -1,0 +1,148 @@
+import { capOutput } from './caps.js';
+import { applyContext, type ContextPolicy } from './context.js';
+import { requestHash, type EventSink } from './log.js';
+import { costOf, totalTokens, zeroUsage, type Ending, type Price, type Message, type Provider, type Tool, type ToolCall, type Usage } from './types.js';
+
+export interface Budget {
+  /** Hard stops. 0 or undefined = no limit on that axis. */
+  maxCalls?: number;
+  maxTokens?: number;
+  maxMs?: number;
+  /** Dollar cap; needs `price` on the run. */
+  maxCost?: number;
+}
+
+export interface RunOptions {
+  provider: Provider;
+  tools: Tool[];
+  system: string;
+  task: string;
+  root: string;
+  allowOutside?: boolean;
+  budget?: Budget;
+  price?: Price;
+  /** Characters kept of each tool output (head and tail). */
+  outputCap?: number;
+  /** Per-tool timeout. */
+  toolTimeoutMs?: number;
+  /** The same tool call this many times in a row ends the run as stuck. */
+  stuckLimit?: number;
+  /**
+   * The contract gate: runs when the model says it is done. Return null if the work satisfies the contract, or text describing what
+   * is still wrong (it is sent back as the next message). This is what makes "done" a check instead of a feeling.
+   */
+  gate?: () => Promise<string | null>;
+  gateRetries?: number;
+  /** Context trimming policy (stub old output, then a deterministic ledger). Off when undefined. */
+  context?: ContextPolicy;
+  /** Notes the model saved with the note tool; carried through compaction. */
+  notes?: string[];
+  log?: EventSink;
+  signal?: AbortSignal;
+}
+
+export interface RunResult {
+  ending: Ending;
+  reason?: string;
+  messages: Message[];
+  usage: Usage;
+  calls: number;
+}
+
+const sig = (c: ToolCall) => `${c.name}:${JSON.stringify(c.args)}`;
+
+export async function runLoop(o: RunOptions): Promise<RunResult> {
+  const messages: Message[] = [{ role: 'user', text: o.task }];
+  const usage = zeroUsage();
+  const specs = o.tools.map(({ name, description, schema }) => ({ name, description, schema }));
+  const byName = new Map(o.tools.map((t) => [t.name, t]));
+  const cap = o.outputCap ?? 8000;
+  const started = Date.now();
+  const log = o.log ?? (() => {});
+  let calls = 0;
+  let gateTries = 0;
+  let lastSig = '';
+  let repeats = 0;
+
+  const finish = (ending: Ending, reason?: string): RunResult => {
+    log({ kind: 'end', ending, usage, calls, reason });
+    return { ending, reason, messages, usage, calls };
+  };
+
+  for (let n = 1; ; n++) {
+    if (o.signal?.aborted) return finish('aborted');
+    const b = o.budget;
+    if (b?.maxCalls && calls >= b.maxCalls) return finish('budget-out', `${calls} model calls`);
+    if (b?.maxTokens && totalTokens(usage) >= b.maxTokens) return finish('budget-out', `${totalTokens(usage)} tokens`);
+    if (b?.maxCost && o.price && costOf(usage, o.price) >= b.maxCost) return finish('budget-out', `$${costOf(usage, o.price).toFixed(2)} spent`);
+    if (b?.maxMs && Date.now() - started >= b.maxMs) return finish('budget-out', 'time limit');
+
+    let sent = messages;
+    if (o.context) {
+      const c = applyContext(messages, o.context, o.notes);
+      const stage = c.stage;
+      if (stage !== 0) {
+        // commit the trim so the next turns extend the same (cache-friendly) prefix
+        messages.splice(0, messages.length, ...c.messages);
+        log({ kind: 'context', n, stage, messages: messages.length });
+      }
+      sent = messages;
+    }
+    const req = { system: o.system, messages: sent, tools: specs };
+    log({ kind: 'request', n, hash: requestHash(req), messages: messages.length });
+    let res;
+    try {
+      res = await o.provider.complete(req, o.signal);
+    } catch (e) {
+      return finish('error', e instanceof Error ? e.message : String(e));
+    }
+    calls++;
+    usage.input += res.usage.input;
+    usage.output += res.usage.output;
+    usage.cacheRead += res.usage.cacheRead;
+    usage.cacheWrite += res.usage.cacheWrite;
+    log({ kind: 'response', n, response: res });
+    messages.push({ role: 'assistant', text: res.text, calls: res.calls.length ? res.calls : undefined });
+
+    if (res.calls.length === 0) {
+      // the model considers itself done: the contract decides
+      if (!o.gate) return finish('done');
+      const failure = await o.gate();
+      log({ kind: 'gate', n, ok: failure === null, text: failure ?? undefined });
+      if (failure === null) return finish('passed');
+      if (++gateTries > (o.gateRetries ?? 2)) return finish('gated-out', failure.slice(0, 200));
+      messages.push({ role: 'user', text: `The contract is not satisfied yet:\n${capOutput(failure, cap)}` });
+      continue;
+    }
+
+    // stuck: the identical call again and again is not converging
+    for (const c of res.calls) {
+      repeats = sig(c) === lastSig ? repeats + 1 : 1;
+      lastSig = sig(c);
+    }
+    if (repeats >= (o.stuckLimit ?? 4)) return finish('stuck', `${res.calls[res.calls.length - 1]?.name} repeated ${repeats} times`);
+
+    // independent calls in one response run in parallel
+    const results = await Promise.all(res.calls.map((c) => runTool(c, byName.get(c.name), o, cap)));
+    results.forEach((r, i) => {
+      const c = res.calls[i]!;
+      log({ kind: 'tool', n, call: c, text: r.text, isError: r.isError, ms: r.ms });
+      messages.push({ role: 'tool', callId: c.id, name: c.name, text: r.text, isError: r.isError });
+    });
+  }
+}
+
+async function runTool(c: ToolCall, tool: Tool | undefined, o: RunOptions, cap: number): Promise<{ text: string; isError?: boolean; ms: number }> {
+  const t0 = Date.now();
+  if (!tool) return { text: `unknown tool "${c.name}"`, isError: true, ms: 0 };
+  const limit = o.toolTimeoutMs ?? 120_000;
+  try {
+    const r = await Promise.race([
+      tool.run(c.args, { root: o.root, allowOutside: o.allowOutside, signal: o.signal }),
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`tool timed out after ${limit} ms`)), limit).unref()),
+    ]);
+    return { text: capOutput(r.text, cap), isError: r.isError, ms: Date.now() - t0 };
+  } catch (e) {
+    return { text: e instanceof Error ? e.message : String(e), isError: true, ms: Date.now() - t0 };
+  }
+}

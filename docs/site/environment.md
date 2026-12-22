@@ -20,3 +20,6 @@ description: Variables zrun reads and sets.
 | ZRUN_WORKSPACE | set inside a workspace agent |
 | ZRUN_WORKSPACE_INDEX | workspace number; `PORT` defaults to 3000+10*index |
 | ZRUN_SITE | this machine's name in shared claims (default `user@hostname`); other machines label your claims with this name |
+| ZRUN_API_KEY | API key for `zrun code` with any provider or endpoint (overrides `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`) |
+| ZRUN_CODE_MODEL | default model for `zrun code` when `--model` is not given |
+| GEMINI_API_KEY | API key for `zrun code --provider gemini` (`GOOGLE_API_KEY` also works) |

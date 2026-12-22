@@ -47,6 +47,10 @@
    {
     "slug": "harness",
     "title": "Harness policy"
+   },
+   {
+    "slug": "code",
+    "title": "zrun code"
    }
   ]
  },
