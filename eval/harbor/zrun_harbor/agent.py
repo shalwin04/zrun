@@ -12,6 +12,7 @@ ZRUN_EVAL_VERIFY=1 (add the verification round), ZRUN_EVAL_PRICE ("in,out[,cache
 
 import json
 import os
+import re
 import shlex
 
 from harbor.agents.installed.base import BaseInstalledAgent, with_prompt_template
@@ -107,7 +108,11 @@ class ZrunCodeAgent(BaseInstalledAgent):
                 args += ["--max-cost", shlex.quote(os.environ["ZRUN_EVAL_MAX_COST"])]
         await self.exec_as_agent(environment, command=f"mkdir -p {LOG_DIR}", env=env)
         # a run that ends on a budget exits 1; that is a result, not a harness error, so the verifier still runs
-        await self.exec_as_agent(environment, command=" ".join(args) + f" 2>&1 | tee {LOG_DIR}/zrun-code.out || true", env=env)
+        result = await self.exec_as_agent(environment, command=" ".join(args) + f" 2>&1 | tee {LOG_DIR}/zrun-code.out || true", env=env)
+        # a provider error (quota, auth, outage) is an infrastructure failure, not an agent result: surface it as an exception
+        # so it is not counted as the agent failing the task
+        if re.search(r"^error \(", getattr(result, "stdout", "") or "", re.M):
+            raise RuntimeError("zrun code ended on a provider error; see agent/zrun-code.out")
 
     def populate_context_post_run(self, context: AgentContext) -> None:
         log = self.logs_dir / "zrun-code.jsonl"
@@ -126,6 +131,9 @@ class ZrunCodeAgent(BaseInstalledAgent):
                 outp += u.get("output", 0)
                 cache_read += u.get("cacheRead", 0)
                 cache_write += u.get("cacheWrite", 0)
+        ending = next((json.loads(l).get("ending") for l in reversed(log.read_text().splitlines()) if '"kind":"end"' in l), None)
+        calls = sum(1 for l in log.read_text().splitlines() if '"kind":"response"' in l)
+        context.metadata = {"ending": ending, "model_calls": calls, "verify": os.environ.get("ZRUN_EVAL_VERIFY") == "1"}
         context.n_input_tokens = inp
         context.n_output_tokens = outp
         context.n_cache_tokens = cache_read + cache_write
