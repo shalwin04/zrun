@@ -4,7 +4,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { anthropicProvider, openaiProvider, toAnthropicMessages, toOpenAIMessages, runLoop, defaultTools, applyContext, buildLedger, estimateTokens, parseCodeArgs, makeProvider, runCode, type Message } from '../../src/agent/index.js';
+import { anthropicProvider, openaiProvider, toAnthropicMessages, toOpenAIMessages, runLoop, defaultTools, applyContext, buildLedger, estimateTokens, parseCodeArgs, makeProvider, runCode, inspectLog, noNewFailures, type Message } from '../../src/agent/index.js';
 
 const rm = (d: string) => fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 
@@ -114,6 +114,8 @@ test('cli: arg parsing and provider selection', () => {
   assert.ok(typeof a !== 'string' && a.task === 'fix the bug' && a.check === 'npm test' && a.maxCalls === 5);
   assert.equal(parseCodeArgs(['--model', 'm']), 'a task is required');
   assert.match(String(parseCodeArgs(['x', '--nope', '1'])), /unknown option/);
+  const v = parseCodeArgs(['t', '--model', 'm', '--verify']);
+  assert.ok(typeof v !== 'string' && v.verify === true);
   const ok = parseCodeArgs(['t', '--model', 'm']) as any;
   assert.match(String(makeProvider(ok, {})), /OPENAI_API_KEY/);
   assert.equal(typeof makeProvider(ok, { ANTHROPIC_API_KEY: 'k' }), 'object');
@@ -146,5 +148,81 @@ test('cli: full run edits a file and the check gates it', async () => {
     assert.equal(fs.readFileSync(path.join(d, 'a.txt'), 'utf8'), 'good');
     assert.ok(fs.readFileSync(log, 'utf8').includes('"kind":"gate"'));
     fs.rmSync(log, { force: true });
+  } finally { rm(d); }
+});
+
+test('openai provider echoes provider extras (Gemini thought signature) back on the next turn', async () => {
+  const sig = { google: { thought_signature: 'SIG123' } };
+  const s = await server((_b, _u, n) =>
+    n === 1
+      ? { json: { choices: [{ message: { content: null, tool_calls: [{ id: 'c1', extra_content: sig, function: { name: 'find', arguments: '{}' } }] }, finish_reason: 'tool_calls' }], usage: { prompt_tokens: 1, completion_tokens: 1 } } }
+      : { json: { choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1 } } },
+  );
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'zc-'));
+  try {
+    const r = await runLoop({ provider: openaiProvider({ model: 'm', baseUrl: s.url }), tools: defaultTools(), system: 's', task: 't', root: d });
+    assert.equal(r.ending, 'done');
+    const sent = s.seen[1].body.messages.find((m: any) => m.tool_calls);
+    assert.deepEqual(sent.tool_calls[0].extra_content, sig);
+  } finally { s.close(); rm(d); }
+});
+
+test('inspect renders a recorded run', () => {
+  const t = inspectLog([
+    { kind: 'response', n: 1, response: { calls: [{ id: 'a', name: 'find', args: {} }], usage: { input: 5, output: 1, cacheRead: 0, cacheWrite: 0 }, stop: 'tool_use' } },
+    { kind: 'tool', n: 1, call: { id: 'a', name: 'find', args: {} }, text: 'a.txt', ms: 3 },
+    { kind: 'end', ending: 'budget-out', usage: { input: 5, output: 1, cacheRead: 0, cacheWrite: 0 }, calls: 1, reason: '1 model calls' },
+  ]);
+  assert.match(t, /#1 model: find/);
+  assert.match(t, /-> a.txt/);
+  assert.match(t, /END budget-out/);
+});
+
+test('cli: contract is checked before the run and a failing baseline is told to the model', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'zc-'));
+  try {
+    const s = await server(() => ({ json: { choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1 } } }));
+    let err = '';
+    await runCode(['do it', '--model', 'm', '--base-url', s.url, '--cwd', d, '--check', 'echo missing script >&2; exit 1', '--max-calls', '1', '--log', path.join(d, 'l.jsonl')], { out: () => {}, err: (x) => (err += x) }, { OPENAI_API_KEY: 'k' });
+    s.close();
+    assert.match(err, /contract fails before any change/);
+    const first = s.seen[0].body.messages.find((m: any) => m.role === 'user').content;
+    assert.match(first, /Before you started it failed/);
+    assert.match(first, /missing script/);
+  } finally { rm(d); }
+});
+
+test('bash guard refuses installs unless inside a container', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'zc-'));
+  try {
+    const guarded = defaultTools([], { guardInstalls: true }).find((t) => t.name === 'bash')!;
+    const r = await guarded.run({ command: 'npm install left-pad' }, { root: d });
+    assert.ok(r.isError && r.text.startsWith('refused'));
+    const ok = await guarded.run({ command: 'echo fine' }, { root: d });
+    assert.ok(!ok.isError);
+    const open = defaultTools([], { guardInstalls: false }).find((t) => t.name === 'bash')!;
+    const r2 = await open.run({ command: 'echo npm install' }, { root: d });
+    assert.ok(!r2.isError);
+  } finally { rm(d); }
+});
+
+test('baseline: same failure passes, a new failure does not', () => {
+  const before = '\u001b[31mFAIL\u001b[0m tests/A.test.tsx (47 tests) 2518ms\nAssertionError: expected 0 to be greater than 0\n';
+  assert.ok(noNewFailures(before, 'FAIL tests/A.test.tsx (48 tests) 2790ms\nAssertionError: expected 0 to be greater than 0\n'));
+  assert.ok(noNewFailures(before, before + '✓ tests/new.test.ts (1 test) 1ms\n'));
+  assert.ok(!noNewFailures(before, 'FAIL tests/A.test.tsx (48 tests) 9ms\nFAIL tests/B.test.tsx\nAssertionError: expected 0 to be greater than 0\n'));
+});
+
+test('grep and find skip build output; read rejects backwards ranges', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'zc-'));
+  try {
+    fs.mkdirSync(path.join(d, '.next'));
+    fs.writeFileSync(path.join(d, '.next', 'x.js'), 'export const needle = 1');
+    fs.writeFileSync(path.join(d, 'a.ts'), 'export const needle = 2\nline2');
+    const [read, , find, grep] = defaultTools();
+    assert.equal((await grep!.run({ pattern: 'needle' }, { root: d })).text, 'a.ts:1:export const needle = 2');
+    assert.equal((await find!.run({}, { root: d })).text, 'a.ts');
+    const r = await read!.run({ path: 'a.ts', start: 2, end: 1 }, { root: d });
+    assert.ok(r.isError);
   } finally { rm(d); }
 });

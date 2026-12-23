@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { dataDir } from '../core/paths.js';
 import { anthropicProvider } from './anthropic.js';
 import { openaiProvider } from './openai.js';
-import { jsonlSink } from './log.js';
+import { jsonlSink, readEvents, type AgentEvent } from './log.js';
 import { runLoop } from './loop.js';
 import { defaultTools } from './tools/index.js';
 import { costOf, parsePrice, totalTokens, type Price, type Provider } from './types.js';
@@ -14,11 +14,14 @@ export const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta
 export const CODE_HELP = `zrun code: a coding agent loop (API key; no subscription login)
 
   zrun code "<task>" [options]
+  zrun code inspect <log>       show what a run did, call by call (newest log: zrun code inspect last)
 
   --provider anthropic|openai|gemini   default: anthropic if ANTHROPIC_API_KEY is set, else gemini if GEMINI_API_KEY is set, else openai
   --model <name>                model id (required unless ZRUN_CODE_MODEL is set)
   --base-url <url>              OpenAI-compatible endpoint (OpenRouter, Ollama, vLLM, Gemini compat...)
   --check "<command>"           the contract: the run only counts as passed when this exits 0
+  --verify                      before finishing, make the model re-check the task from the outside (one extra round)
+  --baseline                    if --check already fails before the run, it passes when it fails no worse (same failures, nothing new)
   --max-calls <n>               model call budget (default 60)
   --max-tokens <n>              total token budget (default 2000000)
   --max-minutes <n>             wall-clock budget (default 30)
@@ -36,7 +39,8 @@ Exit code: 0 passed or done, 1 failed (budget, stuck, gate), 2 usage error.
 
 export const SYSTEM_PROMPT = `You are a coding agent working in a project directory. Make the requested change with the smallest correct edit.
 Work like this: look before you edit (find, grep, read), edit with the edit tool using the line hashes read gives you, then run the project's tests or checks with bash. If a check fails, read the failure and fix the cause; do not weaken or delete tests to make them pass.
-Keep tool output small: read ranges, narrow greps, pipe long command output through head or tail. Save decisions you will need later with the note tool.
+Prefer testing code that already exists; add new source code only if the task needs it, and do not edit package.json, lockfiles or config to make a check pass.
+Keep tool output small: narrow greps, pipe long command output through head or tail. Read a whole file in one call when it is under about 300 lines instead of many small ranges. Save decisions you will need later with the note tool.
 When the work is done, stop calling tools and say what you changed in one or two sentences.`;
 
 export interface CodeArgs {
@@ -52,13 +56,15 @@ export interface CodeArgs {
   price?: Price;
   maxCost: number;
   allowOutside: boolean;
+  baseline: boolean;
+  verify: boolean;
   cwd: string;
   log?: string;
   system?: string;
 }
 
 export function parseCodeArgs(argv: string[]): CodeArgs | string {
-  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, cwd: process.cwd() };
+  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, baseline: false, verify: false, cwd: process.cwd() };
   const num = (v: string | undefined, name: string): number | string => {
     const n = Number(v);
     return v !== undefined && Number.isFinite(n) && n >= 0 ? n : `${name} needs a non-negative number`;
@@ -72,6 +78,14 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
     }
     if (k === '--allow-outside') {
       a.allowOutside = true;
+      continue;
+    }
+    if (k === '--verify') {
+      a.verify = true;
+      continue;
+    }
+    if (k === '--baseline') {
+      a.baseline = true;
       continue;
     }
     const v = argv[++i];
@@ -101,6 +115,7 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
   a.task = rest.join(' ').trim();
   if (!a.task) return 'a task is required';
   if (a.maxCost && !a.price) return '--max-cost needs --price';
+  if (a.baseline && !a.check) return '--baseline needs --check';
   return a;
 }
 
@@ -126,23 +141,86 @@ export function makeProvider(a: CodeArgs, env: NodeJS.ProcessEnv = process.env):
   return `unknown provider "${which}" (anthropic, openai or gemini)`;
 }
 
+export interface ContractRun {
+  code: number | null;
+  out: string;
+}
+
+export function runContract(cmd: string, cwd: string): Promise<ContractRun> {
+  return new Promise((resolve) => {
+    const p = spawn('bash', ['-c', cmd], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    p.stdout.on('data', (d) => (out += d));
+    p.stderr.on('data', (d) => (out += d));
+    p.on('error', (e) => resolve({ code: 1, out: String(e) }));
+    p.on('close', (code) => resolve({ code, out }));
+  });
+}
+
 /** Run the contract command; exit 0 = satisfied. Returns null on success, else the tail of the output. */
-export function contractGate(cmd: string, cwd: string): () => Promise<string | null> {
-  return () =>
-    new Promise((resolve) => {
-      const p = spawn('bash', ['-c', cmd], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
-      let out = '';
-      p.stdout.on('data', (d) => (out += d));
-      p.stderr.on('data', (d) => (out += d));
-      p.on('error', (e) => resolve(String(e)));
-      p.on('close', (code) => resolve(code === 0 ? null : `\`${cmd}\` exited ${code}\n${out.slice(-3000)}`));
-    });
+export function contractGate(cmd: string, cwd: string, baseline?: ContractRun): () => Promise<string | null> {
+  return async () => {
+    const r = await runContract(cmd, cwd);
+    if (r.code === 0) return null;
+    if (baseline && baseline.code !== 0 && noNewFailures(baseline.out, r.out)) return null;
+    return `\`${cmd}\` exited ${r.code}\n${r.out.slice(-3000)}`;
+  };
+}
+
+const ANSI = /\u001b\[[0-9;]*m/g;
+const normalize = (out: string): Set<string> =>
+  new Set(
+    out
+      .replace(ANSI, '')
+      .split('\n')
+      .map((l) => l.replace(/\d+(\.\d+)?(ms|s|m)?/g, '#').replace(/\s+/g, ' ').trim())
+      .filter(Boolean),
+  );
+
+/** Lines that look like a failure report (a passing test line is not one, so adding a passing test never counts as a regression). */
+const FAILURE_LINE = /fail|error|✗|×|✕|❯|assert|expected|exception|panic|traceback|not ok/i;
+
+/**
+ * True when every failure-looking line of the current output also appeared in the baseline's (numbers and timings ignored):
+ * the failures are the ones that were already there, nothing new. A heuristic, which is why --baseline is opt-in.
+ */
+export function noNewFailures(baseline: string, current: string): boolean {
+  const b = normalize(baseline);
+  for (const l of normalize(current)) if (FAILURE_LINE.test(l) && !b.has(l)) return false;
+  return true;
+}
+
+/** One line per model call and tool call, so a run that went wrong can be read at a glance. */
+export function inspectLog(events: AgentEvent[]): string {
+  const out: string[] = [];
+  const short = (x: string, n: number) => x.replace(/\s+/g, ' ').slice(0, n);
+  for (const e of events) {
+    if (e.kind === 'response') {
+      const u = e.response.usage;
+      out.push(`#${e.n} model: ${e.response.calls.length ? e.response.calls.map((c) => `${c.name}(${short(JSON.stringify(c.args), 70)})`).join(', ') : `text: ${short(e.response.text ?? '', 100)}`}  [in ${u.input} out ${u.output} cached ${u.cacheRead}]`);
+    } else if (e.kind === 'tool') out.push(`   -> ${e.isError ? 'ERROR ' : ''}${short(e.text, 110)} (${e.ms}ms)`);
+    else if (e.kind === 'context') out.push(`   context trimmed (stage ${e.stage})`);
+    else if (e.kind === 'gate') out.push(`   contract ${e.ok ? 'passed' : 'FAILED: ' + short(e.text ?? '', 140)}`);
+    else if (e.kind === 'end') out.push(`END ${e.ending}${e.reason ? ` (${e.reason})` : ''}`);
+  }
+  return out.join('\n') + '\n';
 }
 
 export async function runCode(argv: string[], io: { out: (s: string) => void; err: (s: string) => void } = { out: (s) => process.stdout.write(s), err: (s) => process.stderr.write(s) }, env: NodeJS.ProcessEnv = process.env): Promise<number> {
   if (argv.length === 0 || argv[0] === '--help' || argv[0] === '-h') {
     io.out(CODE_HELP);
     return argv.length === 0 ? 2 : 0;
+  }
+  if (argv[0] === 'inspect') {
+    let f = argv[1];
+    const dir = path.join(dataDir(), 'code-runs');
+    if (f === 'last' || !f) f = fs.existsSync(dir) ? fs.readdirSync(dir).filter((x) => x.endsWith('.jsonl')).sort().map((x) => path.join(dir, x)).pop() : undefined;
+    if (!f || !fs.existsSync(f)) {
+      io.err('zrun code inspect: no log found\n');
+      return 2;
+    }
+    io.out(inspectLog(readEvents(f)));
+    return 0;
   }
   const a = parseCodeArgs(argv);
   if (typeof a === 'string') {
@@ -160,22 +238,35 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
   }
   const logFile = a.log ?? path.join(dataDir(), 'code-runs', `${new Date().toISOString().replace(/[:.]/g, '-')}.jsonl`);
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
+  let task = a.task;
+  let baselineRun: ContractRun | undefined;
+  if (a.check) {
+    // run the contract once before any work: a contract that cannot pass is worth knowing about before 20 model calls are spent
+    baselineRun = await runContract(a.check, a.cwd);
+    if (baselineRun.code === 0) io.err(`note: \`${a.check}\` already passes before any change; the task may need a failing check first\n`);
+    else {
+      const tail = `exited ${baselineRun.code}\n${baselineRun.out.slice(-1500)}`;
+      io.err(`contract fails before any change:\n${tail.split('\n').slice(0, 7).join('\n')}\n${a.baseline ? '(--baseline: it will pass if it fails no worse than this)\n' : ''}`);
+      task = `${a.task}\n\nThe contract command is \`${a.check}\`. Before you started it failed with:\n${tail}\nIf that failure is about the command itself (for example a missing script), say so and propose the right command. If it is a failure unrelated to your task, do not try to fix it: make your change, check it with a narrower command, and finish.${a.baseline ? ' The run counts as passed if the contract fails no worse than it did before.' : ''}`;
+    }
+  }
   const notes: string[] = [];
   const t0 = Date.now();
   const ctl = new AbortController();
   process.once('SIGINT', () => ctl.abort());
   const r = await runLoop({
     provider,
-    tools: defaultTools(notes),
+    tools: defaultTools(notes, { guardInstalls: !a.allowOutside }),
     notes,
     system: a.system ? `${SYSTEM_PROMPT}\n\n${a.system}` : SYSTEM_PROMPT,
-    task: a.task,
+    task,
     root: a.cwd,
     allowOutside: a.allowOutside,
+    verify: a.verify,
     budget: { maxCalls: a.maxCalls || undefined, maxTokens: a.maxTokens || undefined, maxMs: a.maxMinutes ? a.maxMinutes * 60_000 : undefined, maxCost: a.maxCost || undefined },
     price: a.price,
     context: a.context ? { softTokens: a.context, keepRecent: 12 } : undefined,
-    gate: a.check ? contractGate(a.check, a.cwd) : undefined,
+    gate: a.check ? contractGate(a.check, a.cwd, a.baseline ? baselineRun : undefined) : undefined,
     log: jsonlSink(logFile),
     signal: ctl.signal,
   });

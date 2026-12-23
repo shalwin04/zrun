@@ -1,21 +1,22 @@
-"""Harbor agent adapter for `zrun code` (modeled on the pi adapter).
+"""Harbor agent adapter for `zrun code`.
 
-Run:  harbor run -d terminal-bench@2.0 --agent-import-path zrun_harbor:ZrunCodeAgent -m anthropic/<model> -n 4
+Written against Harbor's current custom-agent docs (BaseInstalledAgent with install() and run()); the first live run may still
+need small fixes. Run it with the package on PYTHONPATH:
 
-Environment (host side): the provider key (ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY / OPENROUTER_API_KEY),
-ZRUN_NPM_SPEC (what to npm-install in the container, default @zlock/zrun@next), and optional per-run limits:
-ZRUN_EVAL_MAX_CALLS, ZRUN_EVAL_MAX_MINUTES, ZRUN_EVAL_MAX_COST, ZRUN_EVAL_PRICE ("in,out[,cacheRead[,cacheWrite]]", $/Mtok).
-Harbor's API changes between releases: this was written against the pi adapter's interface and has not run against a live Harbor yet.
+  PYTHONPATH=eval/harbor harbor run -d terminal-bench@2.0 -a zrun_harbor:ZrunCodeAgent -m gemini/<model> -l 1
+
+Host environment: the provider key (ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY), ZRUN_NPM_SPEC (what to
+npm-install in the container, default @zlock/zrun@next), and optional limits: ZRUN_EVAL_MAX_CALLS, ZRUN_EVAL_MAX_MINUTES,
+ZRUN_EVAL_VERIFY=1 (add the verification round), ZRUN_EVAL_PRICE ("in,out[,cacheRead[,cacheWrite]]" dollars per million tokens) with ZRUN_EVAL_MAX_COST.
 """
 
 import json
 import os
 import shlex
-from pathlib import Path
 
-from harbor.agents.installed.base import BaseInstalledAgent, ExecInput
+from harbor.agents.installed.base import BaseInstalledAgent, with_prompt_template
+from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
-from harbor.models.trial.paths import EnvironmentPaths
 
 KEYS = [
     "ANTHROPIC_API_KEY",
@@ -35,15 +36,39 @@ PROVIDERS = {
     "openrouter": ("openai", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
 }
 
+LOG_DIR = "/logs/agent"
+LOG_FILE = f"{LOG_DIR}/zrun-code.jsonl"
+
+NODE_INSTALL = (
+    'if ! command -v node >/dev/null 2>&1 || [ "$(node -p \'process.versions.node.split(".")[0]\')" -lt 20 ]; then '
+    "if command -v apt-get >/dev/null 2>&1; then "
+    "apt-get update -qq && apt-get install -y -qq curl ca-certificates && "
+    "curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y -qq nodejs; "
+    'else echo "node 20+ is required and apt-get is not available" >&2; exit 1; fi; fi'
+)
+
+
+def valid_price(raw: str | None) -> str | None:
+    """A usable "in,out[,cacheRead[,cacheWrite]]" string, else None (a placeholder such as <in>,<out> is ignored with a warning)."""
+    if not raw:
+        return None
+    try:
+        parts = [float(x) for x in raw.split(",")]
+    except ValueError:
+        print(f"ZRUN_EVAL_PRICE={raw!r} is not numbers; ignoring it (no cost shown, no dollar cap)")
+        return None
+    return raw if 2 <= len(parts) <= 4 else None
+
 
 class ZrunCodeAgent(BaseInstalledAgent):
     @staticmethod
     def name() -> str:
         return "zrun-code"
 
-    @property
-    def _install_agent_template_path(self) -> Path:
-        return Path(__file__).parent / "install-zrun.sh.j2"
+    async def install(self, environment: BaseEnvironment) -> None:
+        await self.exec_as_root(environment, command=NODE_INSTALL)
+        spec = os.environ.get("ZRUN_NPM_SPEC", "@zlock/zrun@next")
+        await self.exec_as_root(environment, command=f"npm install -g {shlex.quote(spec)} && zrun --version")
 
     def _parse_model_name(self, model_name: str) -> tuple[str, str]:
         if "/" in model_name:
@@ -51,34 +76,38 @@ class ZrunCodeAgent(BaseInstalledAgent):
             return prefix, model
         return "anthropic", model_name
 
-    def create_run_agent_commands(self, instruction: str) -> list[ExecInput]:
+    @with_prompt_template
+    async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
         env = {k: os.environ[k] for k in KEYS if k in os.environ}
         prefix, model = self._parse_model_name(self.model_name or "anthropic/unset")
         provider, base_url, key_var = PROVIDERS.get(prefix, ("openai", None, "OPENAI_API_KEY"))
         if key_var in os.environ:
             env["ZRUN_API_KEY"] = os.environ[key_var]
-        out = EnvironmentPaths.agent_dir
-        log = out / "zrun-code.jsonl"
+        if "ZRUN_API_KEY" not in env and not any(k in env for k in KEYS):
+            # fail here, with the reason, instead of a trial that scores 0 after the agent exits on a missing key
+            raise RuntimeError(f"{key_var} is not set in the environment of the harbor process; export it before `harbor run`")
         args = [
             "zrun", "code", shlex.quote(instruction),
             "--provider", provider,
             "--model", shlex.quote(model),
             "--cwd", '"$PWD"',
             "--allow-outside",  # the container is the sandbox
-            "--log", str(log),
-            "--max-calls", os.environ.get("ZRUN_EVAL_MAX_CALLS", "120"),
-            "--max-minutes", os.environ.get("ZRUN_EVAL_MAX_MINUTES", "25"),
+            "--log", LOG_FILE,
+            "--max-calls", shlex.quote(os.environ.get("ZRUN_EVAL_MAX_CALLS", "120")),
+            "--max-minutes", shlex.quote(os.environ.get("ZRUN_EVAL_MAX_MINUTES", "25")),
         ]
+        if os.environ.get("ZRUN_EVAL_VERIFY") == "1":
+            args.append("--verify")
         if base_url:
-            args += ["--base-url", base_url]
-        if os.environ.get("ZRUN_EVAL_PRICE"):
-            args += ["--price", os.environ["ZRUN_EVAL_PRICE"]]
+            args += ["--base-url", shlex.quote(base_url)]
+        price = valid_price(os.environ.get("ZRUN_EVAL_PRICE"))
+        if price:
+            args += ["--price", shlex.quote(price)]  # quoted: an unquoted "<in>,<out>" is a shell redirect
             if os.environ.get("ZRUN_EVAL_MAX_COST"):
-                args += ["--max-cost", os.environ["ZRUN_EVAL_MAX_COST"]]
-        return [
-            ExecInput(command=f"mkdir -p {out}", env=env),
-            ExecInput(command=" ".join(args) + f" 2>&1 | tee {out / 'zrun-code.out'}", env=env),
-        ]
+                args += ["--max-cost", shlex.quote(os.environ["ZRUN_EVAL_MAX_COST"])]
+        await self.exec_as_agent(environment, command=f"mkdir -p {LOG_DIR}", env=env)
+        # a run that ends on a budget exits 1; that is a result, not a harness error, so the verifier still runs
+        await self.exec_as_agent(environment, command=" ".join(args) + f" 2>&1 | tee {LOG_DIR}/zrun-code.out || true", env=env)
 
     def populate_context_post_run(self, context: AgentContext) -> None:
         log = self.logs_dir / "zrun-code.jsonl"
@@ -100,9 +129,9 @@ class ZrunCodeAgent(BaseInstalledAgent):
         context.n_input_tokens = inp
         context.n_output_tokens = outp
         context.n_cache_tokens = cache_read + cache_write
-        price = os.environ.get("ZRUN_EVAL_PRICE")
+        price = valid_price(os.environ.get("ZRUN_EVAL_PRICE"))
         if price:
             p = [float(x) for x in price.split(",")]
             while len(p) < 4:
-                p.append(p[0])  # unspecified cache prices default to the input price (as zrun code does)
+                p.append(p[0])  # unspecified cache prices default to the input price, as zrun code does
             context.cost_usd = (inp * p[0] + outp * p[1] + cache_read * p[2] + cache_write * p[3]) / 1_000_000

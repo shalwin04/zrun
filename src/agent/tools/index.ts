@@ -33,6 +33,7 @@ export const readTool: Tool = {
     const lines = fs.readFileSync(safePath(ctx.root, a.path, ctx.allowOutside), 'utf8').split('\n');
     const s = Math.max(1, Number(a.start ?? 1));
     const e = Math.min(lines.length, Number(a.end ?? lines.length));
+    if (s > e) return { text: `empty range: start ${s} is after end ${e} (file has ${lines.length} lines)`, isError: true };
     return { text: lines.slice(s - 1, e).map((l, i) => `${s + i}#${lineHash(l)}|${l}`).join('\n') };
   },
 };
@@ -67,9 +68,12 @@ export const editTool: Tool = {
   },
 };
 
+/** Directories that are build output, caches or dependencies: never useful to search, and large. */
+export const SKIP_DIRS = new Set(['.git', 'node_modules', '.next', 'dist', 'build', 'out', 'coverage', '.turbo', '.cache', '__pycache__', '.venv', 'venv', 'target', '.pytest_cache', '.DS_Store']);
+
 const walk = (dir: string, out: string[], root: string): void => {
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (ent.name === '.git' || ent.name === 'node_modules') continue;
+    if (SKIP_DIRS.has(ent.name)) continue;
     const p = path.join(dir, ent.name);
     if (ent.isDirectory()) walk(p, out, root);
     else if (ent.isFile()) out.push(path.relative(root, p));
@@ -78,7 +82,7 @@ const walk = (dir: string, out: string[], root: string): void => {
 
 export const findTool: Tool = {
   name: 'find',
-  description: 'List files whose path contains the given substring (empty = all files). Skips .git and node_modules.',
+  description: 'List files whose path contains the given substring (empty = all files). Skips build output and dependency directories (.git, node_modules, .next, dist, build...).',
   schema: { type: 'object', properties: { contains: { type: 'string' } } },
   async run(a, ctx) {
     const all: string[] = [];
@@ -113,7 +117,22 @@ export const grepTool: Tool = {
   },
 };
 
-export const bashTool: Tool = {
+/** Commands that change the project's dependencies or leave the project: refused unless the run is inside a throwaway container. */
+const INSTALL_RE = /(^|[;&|\s])(npm|pnpm|yarn|bun)\s+(install|i|add|remove|uninstall|update|upgrade)\b|\bpip3?\s+install\b|\bgem\s+install\b|\bbrew\s+(install|uninstall)\b|\bsudo\b/;
+
+export function makeBashTool(guardInstalls: boolean): Tool {
+  return {
+    ...bashBase,
+    async run(a, ctx) {
+      const command = str(a, 'command');
+      if (guardInstalls && INSTALL_RE.test(command))
+        return { text: `refused: "${command.slice(0, 80)}" changes dependencies or needs elevated rights. Work with what is installed, or tell the user what to install.`, isError: true };
+      return bashBase.run(a, ctx);
+    },
+  };
+}
+
+const bashBase: Tool = {
   name: 'bash',
   description: 'Run a shell command in the workspace. Output is combined stdout and stderr, with the exit code.',
   schema: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
@@ -144,4 +163,6 @@ export function noteTool(store: string[]): Tool {
   };
 }
 
-export const defaultTools = (notes: string[] = []): Tool[] => [readTool, editTool, findTool, grepTool, bashTool, noteTool(notes)];
+export const bashTool: Tool = makeBashTool(false);
+
+export const defaultTools = (notes: string[] = [], o: { guardInstalls?: boolean } = {}): Tool[] => [readTool, editTool, findTool, grepTool, o.guardInstalls ? makeBashTool(true) : bashTool, noteTool(notes)];

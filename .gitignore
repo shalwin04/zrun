@@ -8,3 +8,7 @@ coverage
 # internal planning notes, kept out of the public repository
 docs/internal/
 dist-bin
+
+# benchmark runs and Python caches
+jobs/
+__pycache__/

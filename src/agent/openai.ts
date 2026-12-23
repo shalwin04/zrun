@@ -19,7 +19,7 @@ export function toOpenAIMessages(system: string, messages: Message[]): Obj[] {
       out.push({
         role: 'assistant',
         content: m.text ?? null,
-        ...(m.calls?.length ? { tool_calls: m.calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args) } })) } : {}),
+        ...(m.calls?.length ? { tool_calls: m.calls.map((c) => ({ id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args) }, ...(c.meta?.extra_content ? { extra_content: c.meta.extra_content } : {}) })) } : {}),
       });
     else out.push({ role: 'tool', tool_call_id: m.callId, content: m.text });
   }
@@ -38,7 +38,7 @@ export function openaiProvider(o: OpenAIOptions): Provider {
         ...(o.maxTokens ? { max_tokens: o.maxTokens } : {}),
       };
       const r = (await postJson(`${base}/chat/completions`, o.apiKey ? { authorization: `Bearer ${o.apiKey}` } : {}, body, signal, o)) as {
-        choices?: Array<{ message?: { content?: string | null; tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }> }; finish_reason?: string }>;
+        choices?: Array<{ message?: { content?: string | null; tool_calls?: Array<{ id: string; function: { name: string; arguments: string }; extra_content?: unknown }> }; finish_reason?: string }>;
         usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
       };
       const ch = r.choices?.[0];
@@ -50,7 +50,7 @@ export function openaiProvider(o: OpenAIOptions): Provider {
         } catch {
           args = { _unparsed: c.function.arguments };
         }
-        return { id: c.id, name: c.function.name, args };
+        return { id: c.id, name: c.function.name, args, ...(c.extra_content ? { meta: { extra_content: c.extra_content } } : {}) };
       });
       const cached = r.usage?.prompt_tokens_details?.cached_tokens ?? 0;
       return {

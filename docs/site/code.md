@@ -17,6 +17,9 @@ zrun code "fix the failing parser test" --model <model> --check "npm test"
 - **Stuck runs end.** The same tool call repeated several times in a row ends the run as stuck.
 - **Edits are checked.** The model reads lines with a short hash and an edit only applies if those lines are still what it saw.
 - **Output is capped.** Long tool output keeps its head and tail, and old output is trimmed from the history once it grows past `--context` tokens (default 60000), with a plain ledger of what was done so far.
+- **The contract is checked before the run.** If `--check` already fails, you see the failure at once and the model is told, so a contract that cannot pass (for example a missing `npm test` script) is caught in the first call instead of the twentieth.
+- **No unprompted installs.** Package installs and `sudo` are refused unless you pass `--allow-outside`, which is meant for throwaway containers.
+- **Runs can be read back.** `zrun code inspect last` prints one line per model call and tool result.
 - **Every run is recorded** as a JSONL event log that can be replayed without calling a model.
 
 ## Providers and keys
@@ -31,6 +34,8 @@ Keys come from the environment only: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEM
 | `--model` | model id (or set `ZRUN_CODE_MODEL`) |
 | `--base-url` | OpenAI-compatible endpoint |
 | `--check` | contract command, exit 0 = passed |
+| `--verify` | before finishing, the model re-checks the task from the outside (one extra round of calls) |
+| `--baseline` | if `--check` already fails before the run, pass when it fails no worse (same failures, nothing new) |
 | `--max-calls`, `--max-tokens`, `--max-minutes` | budgets (60, 2000000, 30) |
 | `--price` | dollars per million tokens, `in,out[,cacheRead[,cacheWrite]]`; shows the run's cost |
 | `--max-cost` | stop when the spend reaches this many dollars (needs `--price`) |
