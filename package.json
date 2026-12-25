@@ -1,6 +1,6 @@
 {
   "name": "@zlock/zrun",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Local-first coordination and handoff layer for coding agents (Claude Code, Codex)",
   "type": "module",
   "bin": {
