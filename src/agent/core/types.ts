@@ -52,6 +52,8 @@ export interface ToolContext {
   /** Let file tools reach any path (only for throwaway containers such as benchmark sandboxes). */
   allowOutside?: boolean;
   signal?: AbortSignal;
+  /** Wall-clock time (epoch ms) after which the run is out of time; long-running tools stay inside it. */
+  deadline?: number;
 }
 
 export interface ToolResult {
@@ -61,6 +63,10 @@ export interface ToolResult {
 
 export interface Tool extends ToolSpec {
   run(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult>;
+  /** The tool enforces its own timeout (and cleans up after it), so the loop does not cut it off. */
+  selfTimed?: boolean;
+  /** Called once when the run ends: stop anything the tool left running. */
+  dispose?(): void;
 }
 
 /** How a run ended. Every run ends in exactly one of these (they are shown on the board and in receipts). */
