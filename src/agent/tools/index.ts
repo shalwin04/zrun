@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import type { Tool, ToolContext } from '../types.js';
+import type { Tool, ToolContext } from '../core/types.js';
 
 /** Resolve a path inside the root. Anything that escapes the root (including via symlink) is refused. */
 export function safePath(root: string, p: unknown, allowOutside = false): string {

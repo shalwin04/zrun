@@ -23,4 +23,4 @@ PYTHONPATH=eval/harbor harbor run -d terminal-bench@2.0 -a zrun_harbor:ZrunCodeA
 harbor view jobs
 ```
 
-Models are `provider/model` (anthropic, openai, gemini, openrouter). Spend control: a hard limit on the key, then the per-task `ZRUN_EVAL_MAX_COST`, then the run size. The agent log is `agent/zrun-code.jsonl` inside each trial folder; `zrun code inspect <file>` prints it. See docs/internal/BENCHMARK-IDEATION.md (phases E0 to E4).
+Models are `provider/model` (anthropic, openai, gemini, openrouter). Spend control: a hard limit on the key, then the per-task `ZRUN_EVAL_MAX_COST`, then the run size. The agent log is `agent/zrun-code.jsonl` inside each trial folder; `zrun code inspect <file>` prints it.

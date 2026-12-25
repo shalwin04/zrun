@@ -28,7 +28,7 @@ Everything fails open: if the daemon is unreachable, the agent works as normal.
 
 A background daemon listens on an owner-only Unix socket; each agent session gets a random token via environment. Agents reach it through hooks and a small MCP server. Data lives in the OS data directory (`ZRUN_HOME` to override) and in `.zrun/` in your project. Nothing leaves your machine except the agents' own calls to their model provider.
 
-Design notes: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/UX.md](docs/UX.md). User docs: [docs/site/](docs/site/).
+Design notes: [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md), [docs/architecture/UX.md](docs/architecture/UX.md). User docs: [docs/site/](docs/site/).
 
 ## Status
 

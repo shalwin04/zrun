@@ -1,5 +1,5 @@
 import { postJson, type HttpOptions } from './http.js';
-import type { Message, Provider, ProviderRequest, ProviderResponse } from './types.js';
+import type { Message, Provider, ProviderRequest, ProviderResponse } from '../core/types.js';
 
 export interface AnthropicOptions extends HttpOptions {
   apiKey: string;

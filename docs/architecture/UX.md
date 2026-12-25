@@ -71,7 +71,7 @@ Rows come straight from state we already keep: `Session` (phase, waiting, limitH
 - Keep tmux (private socket) as the engine for now; the board is an ordinary pane, so no terminal emulation work is needed for the first release.
 - `zrun term` already opens the agents in a new iTerm2 tab / Terminal window; the board becomes window 0 of that tmux session, agents in window 1+, the developer's own shell untouched.
 - Keys: board uses single keys (no prefix) because it owns its pane; tmux prefix stays the user's. Mouse: click a row to jump, click an action to run it.
-- Later (docs/TERMINAL.md T1-T3): own host and Rust. The board protocol is just daemon RPCs, so it survives that move.
+- Later (docs/architecture/TERMINAL.md T1-T3): own host and Rust. The board protocol is just daemon RPCs, so it survives that move.
 
 ## 7. zrun as a multiplexer (decided)
 
@@ -85,7 +85,7 @@ Rows come straight from state we already keep: `Session` (phase, waiting, limitH
 - Tab bar on top (tmux status), mouse on (click a tab, drag borders, scroll). `prefix b` = board, `prefix a` = agents, set on zrun's own server so the developer's tmux is untouched.
 - Landing: on `agents` when agents were started, otherwise `board`.
 - `zrun board` / `zrun files` can also run standalone in any terminal.
-- tmux stays the engine until the own-host phase (docs/TERMINAL.md); the board is plain daemon RPC (`cli_board` returns JSON), so a native host can reuse it.
+- tmux stays the engine until the own-host phase (docs/architecture/TERMINAL.md); the board is plain daemon RPC (`cli_board` returns JSON), so a native host can reuse it.
 
 ### Board tab
 Attention list (what needs a human, most urgent first), agents (state, turn/budget, gate, review round, files held), files held. Keys: `j/k` move, `enter` jump to that agent's pane (tmux `select-window`+`select-pane`), `h` hand off to the other agent, `r` review now, `w` rewind, `x` release claims, `:` command palette, `tab` Files, `q` quit.
@@ -145,7 +145,7 @@ Symbols: ✓ passed, ● running, ✗ failed or sent back, ○ waiting, – off.
 4. NEXT: turn receipts, unseen-done badge, OS notifications on attention transitions, autonomy dial.
 5. herdr/Zellij state reporting, resume commands and layout restore.
 6. Task board and timeline (Studio overlap).
-7. Own terminal host / Rust (docs/TERMINAL.md).
+7. Own terminal host / Rust (docs/architecture/TERMINAL.md).
 
 Known limits: the tester and reviewer run on Claude only; the flow strip shows the latest change per builder, not history; mouse works for tmux tabs only; the tester has not run against a real agent yet.
 
