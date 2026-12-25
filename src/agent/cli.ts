@@ -2,12 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { dataDir } from '../core/paths.js';
-import { anthropicProvider } from './anthropic.js';
-import { openaiProvider } from './openai.js';
-import { jsonlSink, readEvents, type AgentEvent } from './log.js';
-import { runLoop } from './loop.js';
+import { anthropicProvider } from './providers/anthropic.js';
+import { openaiProvider } from './providers/openai.js';
+import { jsonlSink, readEvents, type AgentEvent } from './core/log.js';
+import { runLoop } from './core/loop.js';
 import { defaultTools } from './tools/index.js';
-import { costOf, parsePrice, totalTokens, type Price, type Provider } from './types.js';
+import { costOf, parsePrice, totalTokens, type Price, type Provider } from './core/types.js';
 
 export const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai';
 
