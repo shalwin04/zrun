@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+Adds `zrun code`, an early built-in coding agent loop, and cheaper reviewer and tester sessions. Still 0.x: commands, config keys and file formats can change.
+
+- **`zrun code`.** A coding agent loop that talks to a model API directly with your key (Anthropic, OpenAI-compatible endpoints, and Gemini). The contract (`--check`) decides when it is done, budgets (calls, tokens, minutes, dollars) are hard stops, edits are hash-checked, tool output is capped, and every run is a replayable JSONL log (`zrun code inspect last`). `--baseline` passes a run whose check already failed when it fails no worse. `--verify` adds one outside re-check of the task before the run finishes. Installs and `sudo` are refused outside a container. A spending-cap or billing error from the provider stops the run at once instead of retrying. Early and experimental: API keys only, no subscription login.
+- **Cheaper helpers.** `review.model` and `tester.model` choose a cheaper model for the reviewer and tester, `helpers.lean` keeps your other MCP servers out of helper sessions, and `helpers.tools` can restrict their tool set.
+- Docs: `zrun code` page; Homebrew install instructions.
+- Internal: Harbor adapter for Terminal-Bench in `eval/harbor/` (not part of the npm package). The release workflow publishes to npm independently of the binary builds.
+
 ## 0.2.0
 
 First release published as stable (the `latest` tag). Still 0.x: the CLI, config keys and `.zrun/` file formats can change between minor versions, Codex support is newer than Claude Code's, and the gateway is experimental.
