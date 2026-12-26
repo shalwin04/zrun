@@ -35,7 +35,7 @@ test('loop runs tools then finishes; usage and events recorded', async () => {
   try {
     fs.writeFileSync(path.join(d, 'a.txt'), 'hello\nworld');
     const events: AgentEvent[] = [];
-    const r = await runLoop({ ...base(d), provider: scriptedProvider([call('1', 'read', { path: 'a.txt' }), end()]), log: (e) => events.push(e) });
+    const r = await runLoop({ ...base(d), provider: scriptedProvider([call('1', 'read', { path: 'a.txt', hashes: true }), end()]), log: (e) => events.push(e) });
     assert.equal(r.ending, 'done');
     assert.equal(r.calls, 2);
     assert.equal(r.usage.input, 20);

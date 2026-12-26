@@ -19,7 +19,7 @@ src/agent/
     anthropic.ts Messages API with cache marks
     openai.ts    chat completions (also Gemini's OpenAI-compatible endpoint)
     http.ts      POST with retry; a spending-cap 429 is not retried
-  tools/       read, edit (hash-checked), find, grep, bash (install guard), note
+  tools/       read, write, replace, edit (hash-checked), find, grep, bash (install guard), job, note
   env.ts       environment snapshot sent with the task (tools, versions, project files)
   cli.ts       `zrun code` and `zrun code inspect`: flag parsing, preflight, provider choice
 ```
@@ -46,13 +46,13 @@ flowchart TD
   M -->|provider error| E
 ```
 
-Every request, response, tool call, context change, verify round, gate result and ending is appended to a JSONL log (`<dataDir>/code-runs/`, or `--log`). `zrun code inspect <log|last>` prints it; the replay provider can re-run a log without calling the model.
+Every request, response, tool call, context change, verify round, gate result and ending is appended to a JSONL log (`<dataDir>/code-runs/`, or `--log`). `zrun code inspect <log|last>` prints it, and `--tokens` shows where each request's characters went (the request event carries a `chars` breakdown); the replay provider can re-run a log without calling the model.
 
 ## Decisions worth knowing
 
 - **The contract decides done.** The model saying it is finished is not enough; the `--check` command must pass (or, with `--baseline`, fail no worse than it did before the run).
 - **Budgets are hard stops.** Calls, tokens, minutes and dollars (dollars need a user-supplied `--price`; there is no built-in price table).
-- **Edits cannot clobber.** `read` returns a hash per line; `edit` takes the hashes and fails if the file changed underneath.
+- **Edits cannot clobber.** `replace` needs an exact, unique match; `edit` takes line hashes (from `read` with `hashes:true`) and fails if the file changed underneath. Read-only tools (`read`, `find`, `grep`) are flagged `readOnly` and run concurrently; the rest run alone, in order.
 - **Context is deterministic.** Old tool output is replaced by stubs, old calls by one-line text (which also drops provider metadata such as thought signatures), then by a ledger built without a model call (it reads textualized lines too), so a replay sees the same requests.
 - **Provider extras round-trip.** Opaque per-call data such as Gemini `thought_signature` is kept on `ToolCall.meta` and echoed back.
 - **Installs are refused outside a container** unless `--allow-outside`.

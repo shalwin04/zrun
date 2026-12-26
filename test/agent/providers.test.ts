@@ -219,7 +219,8 @@ test('grep and find skip build output; read rejects backwards ranges', async () 
     fs.mkdirSync(path.join(d, '.next'));
     fs.writeFileSync(path.join(d, '.next', 'x.js'), 'export const needle = 1');
     fs.writeFileSync(path.join(d, 'a.ts'), 'export const needle = 2\nline2');
-    const [read, , find, grep] = defaultTools();
+    const by = (n: string) => defaultTools().find((t) => t.name === n);
+    const [read, find, grep] = [by('read'), by('find'), by('grep')];
     assert.equal((await grep!.run({ pattern: 'needle' }, { root: d })).text, 'a.ts:1:export const needle = 2');
     assert.equal((await find!.run({}, { root: d })).text, 'a.ts');
     const r = await read!.run({ path: 'a.ts', start: 2, end: 1 }, { root: d });

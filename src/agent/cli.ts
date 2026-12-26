@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { dataDir } from '../core/paths.js';
 import { anthropicProvider } from './providers/anthropic.js';
 import { openaiProvider } from './providers/openai.js';
-import { jsonlSink, readEvents, type AgentEvent } from './core/log.js';
+import { jsonlSink, readEvents, type AgentEvent, type Breakdown } from './core/log.js';
 import { runLoop } from './core/loop.js';
 import { defaultTools } from './tools/index.js';
 import { envBlock, snapshotEnv } from './env.js';
@@ -42,8 +42,8 @@ Exit code: 0 passed or done, 1 failed (budget, stuck, gate), 2 usage error.
 `;
 
 export const SYSTEM_PROMPT = `You are a coding agent working in a project directory. Make the requested change with the smallest correct edit.
-Work like this: look before you edit (find, grep, read), edit with the edit tool using the line hashes read gives you, then run the project's tests or checks with bash. If a check fails, read the failure and fix the cause; do not weaken or delete tests to make them pass.
-Prefer testing code that already exists; add new source code only if the task needs it, and do not edit package.json, lockfiles or config to make a check pass.
+Work like this: look before you edit (find, grep, read), change files with replace (exact old text to new text), or write for a new file, then run the project's tests or checks with bash. If a check fails, read the failure and fix the cause; do not weaken or delete tests to make them pass.
+Do not create files with shell heredocs: use write. Prefer testing code that already exists; add new source code only if the task needs it, and do not edit package.json, lockfiles or config to make a check pass.
 Keep tool output small: narrow greps, pipe long command output through head or tail. Read a whole file in one call when it is under about 300 lines instead of many small ranges. When you need several independent reads, greps or finds, issue them together in one response instead of one at a time. Save decisions you will need later with the note tool.
 Commands stop after two minutes by default. For installs, builds or long test runs pass timeout_seconds, or start them with background:true and check on them with the job tool; do not poll with sleep loops.
 When the work is done, stop calling tools and say what you changed in one or two sentences.`;
@@ -206,6 +206,34 @@ export function noNewFailures(baseline: string, current: string): boolean {
 }
 
 /** One line per model call and tool call, so a run that went wrong can be read at a glance. */
+/** Per request: the characters in each part of the prompt, our estimate, and what the provider billed. Shows where tokens go. */
+export function inspectTokens(events: AgentEvent[]): string {
+  const rows: string[] = ['req  msgs   est  billed  | system tools  task  asst  args  sigs  results follow  (thousands of chars)'];
+  const k = (n: number) => (n / 1000).toFixed(1).padStart(5);
+  let pending: { n: number; messages: number; est?: number; chars?: Breakdown } | undefined;
+  const tot = { billed: 0, sigs: 0, args: 0, results: 0, chars: 0 };
+  for (const e of events) {
+    if (e.kind === 'request') pending = e;
+    else if (e.kind === 'response' && pending) {
+      const u = e.response.usage;
+      const billed = u.input + u.cacheRead + u.cacheWrite;
+      const c = pending.chars;
+      if (c) {
+        rows.push(`${String(pending.n).padStart(3)} ${String(pending.messages).padStart(5)} ${String(pending.est ?? 0).padStart(6)} ${String(billed).padStart(7)}  | ${k(c.system)} ${k(c.tools)} ${k(c.task)} ${k(c.assistant)} ${k(c.callArgs)} ${k(c.signatures)} ${k(c.results)} ${k(c.followUps)}`);
+        tot.sigs += c.signatures;
+        tot.args += c.callArgs;
+        tot.results += c.results;
+        tot.chars += c.system + c.tools + c.task + c.assistant + c.callArgs + c.signatures + c.results + c.followUps;
+      }
+      tot.billed += billed;
+      pending = undefined;
+    }
+  }
+  if (tot.chars) rows.push('', `billed prompt tokens over the run: ${tot.billed}`, `share of prompt characters (summed over requests): signatures ${Math.round((tot.sigs / tot.chars) * 100)}%, call arguments ${Math.round((tot.args / tot.chars) * 100)}%, tool results ${Math.round((tot.results / tot.chars) * 100)}%`);
+  else rows.push('(this log has no per-request breakdown: it was recorded by an older version)');
+  return rows.join('\n') + '\n';
+}
+
 export function inspectLog(events: AgentEvent[]): string {
   const out: string[] = [];
   const short = (x: string, n: number) => x.replace(/\s+/g, ' ').slice(0, n);
@@ -227,14 +255,14 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
     return argv.length === 0 ? 2 : 0;
   }
   if (argv[0] === 'inspect') {
-    let f = argv[1];
+    let f = argv[1] === '--tokens' ? argv[2] : argv[1];
     const dir = path.join(dataDir(), 'code-runs');
     if (f === 'last' || !f) f = fs.existsSync(dir) ? fs.readdirSync(dir).filter((x) => x.endsWith('.jsonl')).sort().map((x) => path.join(dir, x)).pop() : undefined;
     if (!f || !fs.existsSync(f)) {
       io.err('zrun code inspect: no log found\n');
       return 2;
     }
-    io.out(inspectLog(readEvents(f)));
+    io.out(argv.includes('--tokens') ? inspectTokens(readEvents(f)) : inspectLog(readEvents(f)));
     return 0;
   }
   const a = parseCodeArgs(argv);
