@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
-import type { Tool, ToolContext } from '../core/types.js';
+import { makeShellTools } from './shell.js';
+import type { Tool } from '../core/types.js';
 
 /** Resolve a path inside the root. Anything that escapes the root (including via symlink) is refused. */
 export function safePath(root: string, p: unknown, allowOutside = false): string {
@@ -117,39 +117,6 @@ export const grepTool: Tool = {
   },
 };
 
-/** Commands that change the project's dependencies or leave the project: refused unless the run is inside a throwaway container. */
-const INSTALL_RE = /(^|[;&|\s])(npm|pnpm|yarn|bun)\s+(install|i|add|remove|uninstall|update|upgrade)\b|\bpip3?\s+install\b|\bgem\s+install\b|\bbrew\s+(install|uninstall)\b|\bsudo\b/;
-
-export function makeBashTool(guardInstalls: boolean): Tool {
-  return {
-    ...bashBase,
-    async run(a, ctx) {
-      const command = str(a, 'command');
-      if (guardInstalls && INSTALL_RE.test(command))
-        return { text: `refused: "${command.slice(0, 80)}" changes dependencies or needs elevated rights. Work with what is installed, or tell the user what to install.`, isError: true };
-      return bashBase.run(a, ctx);
-    },
-  };
-}
-
-const bashBase: Tool = {
-  name: 'bash',
-  description: 'Run a shell command in the workspace. Output is combined stdout and stderr, with the exit code.',
-  schema: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] },
-  async run(a, ctx: ToolContext) {
-    const command = str(a, 'command');
-    return new Promise((resolve) => {
-      const p = spawn('bash', ['-c', command], { cwd: ctx.root, stdio: ['ignore', 'pipe', 'pipe'] });
-      let out = '';
-      p.stdout.on('data', (d) => (out += d));
-      p.stderr.on('data', (d) => (out += d));
-      ctx.signal?.addEventListener('abort', () => p.kill('SIGKILL'), { once: true });
-      p.on('close', (code) => resolve({ text: `${out}\n[exit ${code}]`, isError: code !== 0 }));
-      p.on('error', (e) => resolve({ text: String(e), isError: true }));
-    });
-  },
-};
-
 /** Working notes the loop keeps across compaction (stage 0: stored in memory only). */
 export function noteTool(store: string[]): Tool {
   return {
@@ -163,6 +130,6 @@ export function noteTool(store: string[]): Tool {
   };
 }
 
-export const bashTool: Tool = makeBashTool(false);
+export { makeShellTools } from './shell.js';
 
-export const defaultTools = (notes: string[] = [], o: { guardInstalls?: boolean } = {}): Tool[] => [readTool, editTool, findTool, grepTool, o.guardInstalls ? makeBashTool(true) : bashTool, noteTool(notes)];
+export const defaultTools = (notes: string[] = [], o: { guardInstalls?: boolean } = {}): Tool[] => [readTool, editTool, findTool, grepTool, ...makeShellTools(o.guardInstalls === true), noteTool(notes)];

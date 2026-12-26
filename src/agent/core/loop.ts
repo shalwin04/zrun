@@ -57,6 +57,20 @@ export interface RunResult {
 const sig = (c: ToolCall) => `${c.name}:${JSON.stringify(c.args)}`;
 
 export async function runLoop(o: RunOptions): Promise<RunResult> {
+  try {
+    return await runLoopInner(o);
+  } finally {
+    for (const t of o.tools) {
+      try {
+        t.dispose?.();
+      } catch {
+        // cleanup must never change how the run ended
+      }
+    }
+  }
+}
+
+async function runLoopInner(o: RunOptions): Promise<RunResult> {
   const messages: Message[] = [{ role: 'user', text: o.task }];
   const usage = zeroUsage();
   const specs = o.tools.map(({ name, description, schema }) => ({ name, description, schema }));
@@ -135,7 +149,7 @@ export async function runLoop(o: RunOptions): Promise<RunResult> {
     if (repeats >= (o.stuckLimit ?? 4)) return finish('stuck', `${res.calls[res.calls.length - 1]?.name} repeated ${repeats} times`);
 
     // independent calls in one response run in parallel
-    const results = await Promise.all(res.calls.map((c) => runTool(c, byName.get(c.name), o, cap)));
+    const results = await Promise.all(res.calls.map((c) => runTool(c, byName.get(c.name), o, cap, started)));
     results.forEach((r, i) => {
       const c = res.calls[i]!;
       log({ kind: 'tool', n, call: c, text: r.text, isError: r.isError, ms: r.ms });
@@ -144,15 +158,18 @@ export async function runLoop(o: RunOptions): Promise<RunResult> {
   }
 }
 
-async function runTool(c: ToolCall, tool: Tool | undefined, o: RunOptions, cap: number): Promise<{ text: string; isError?: boolean; ms: number }> {
+async function runTool(c: ToolCall, tool: Tool | undefined, o: RunOptions, cap: number, started: number): Promise<{ text: string; isError?: boolean; ms: number }> {
   const t0 = Date.now();
   if (!tool) return { text: `unknown tool "${c.name}"`, isError: true, ms: 0 };
   const limit = o.toolTimeoutMs ?? 120_000;
   try {
-    const r = await Promise.race([
-      tool.run(c.args, { root: o.root, allowOutside: o.allowOutside, signal: o.signal }),
-      new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`tool timed out after ${limit} ms`)), limit).unref()),
-    ]);
+    const ctx = { root: o.root, allowOutside: o.allowOutside, signal: o.signal, deadline: o.budget?.maxMs ? started + o.budget.maxMs : undefined };
+    const r = tool.selfTimed
+      ? await tool.run(c.args, ctx)
+      : await Promise.race([
+          tool.run(c.args, ctx),
+          new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`tool timed out after ${limit} ms`)), limit).unref()),
+        ]);
     return { text: capOutput(r.text, cap), isError: r.isError, ms: Date.now() - t0 };
   } catch (e) {
     return { text: e instanceof Error ? e.message : String(e), isError: true, ms: Date.now() - t0 };
