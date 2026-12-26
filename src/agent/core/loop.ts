@@ -2,7 +2,7 @@ import { capOutput } from './caps.js';
 import { applyContext, type ContextPolicy } from './context.js';
 import { requestHash, type EventSink } from './log.js';
 import { NUDGE, RetryWatch, type RetryOptions } from './retries.js';
-import { costOf, totalTokens, zeroUsage, type Ending, type Price, type Message, type Provider, type Tool, type ToolCall, type Usage } from './types.js';
+import { costOf, totalTokens, zeroUsage, type Delta, type Ending, type Price, type Message, type Provider, type Tool, type ToolCall, type Usage } from './types.js';
 
 export interface Budget {
   /** Hard stops. 0 or undefined = no limit on that axis. */
@@ -47,6 +47,8 @@ export interface RunOptions {
   notes?: string[];
   log?: EventSink;
   signal?: AbortSignal;
+  /** Live progress from a streaming provider (reply text, tool names as they appear). */
+  onDelta?: (d: Delta) => void;
 }
 
 export interface RunResult {
@@ -116,8 +118,9 @@ async function runLoopInner(o: RunOptions): Promise<RunResult> {
     log({ kind: 'request', n, hash: requestHash(req), messages: messages.length });
     let res;
     try {
-      res = await o.provider.complete(req, o.signal);
+      res = await o.provider.complete(req, o.signal, o.onDelta);
     } catch (e) {
+      if (o.signal?.aborted) return finish('aborted');
       return finish('error', e instanceof Error ? e.message : String(e));
     }
     calls++;

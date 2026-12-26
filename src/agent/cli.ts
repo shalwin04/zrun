@@ -8,7 +8,8 @@ import { jsonlSink, readEvents, type AgentEvent } from './core/log.js';
 import { runLoop } from './core/loop.js';
 import { defaultTools } from './tools/index.js';
 import { envBlock, snapshotEnv } from './env.js';
-import { costOf, parsePrice, totalTokens, type Price, type Provider } from './core/types.js';
+import { costOf, parsePrice, totalTokens, type Delta, type Price, type Provider } from './core/types.js';
+import { killAllChildren } from './tools/shell.js';
 
 export const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai';
 
@@ -22,6 +23,7 @@ export const CODE_HELP = `zrun code: a coding agent loop (API key; no subscripti
   --base-url <url>              OpenAI-compatible endpoint (OpenRouter, Ollama, vLLM, Gemini compat...)
   --check "<command>"           the contract: the run only counts as passed when this exits 0
   --verify                      before finishing, make the model re-check the task from the outside (one extra round)
+  --no-stream                   wait for whole replies instead of streaming them (no live output)
   --no-env                      do not send the environment snapshot (installed tools, project files) with the task
   --baseline                    if --check already fails before the run, it passes when it fails no worse (same failures, nothing new)
   --max-calls <n>               model call budget (default 60)
@@ -62,13 +64,14 @@ export interface CodeArgs {
   baseline: boolean;
   verify: boolean;
   noEnv: boolean;
+  noStream: boolean;
   cwd: string;
   log?: string;
   system?: string;
 }
 
 export function parseCodeArgs(argv: string[]): CodeArgs | string {
-  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, baseline: false, verify: false, noEnv: false, cwd: process.cwd() };
+  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, baseline: false, verify: false, noEnv: false, noStream: false, cwd: process.cwd() };
   const num = (v: string | undefined, name: string): number | string => {
     const n = Number(v);
     return v !== undefined && Number.isFinite(n) && n >= 0 ? n : `${name} needs a non-negative number`;
@@ -82,6 +85,10 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
     }
     if (k === '--allow-outside') {
       a.allowOutside = true;
+      continue;
+    }
+    if (k === '--no-stream') {
+      a.noStream = true;
       continue;
     }
     if (k === '--no-env') {
@@ -134,17 +141,17 @@ export function makeProvider(a: CodeArgs, env: NodeJS.ProcessEnv = process.env):
   const which = a.provider ?? (env.ANTHROPIC_API_KEY ? 'anthropic' : geminiKey ? 'gemini' : 'openai');
   if (which === 'anthropic') {
     const apiKey = env.ZRUN_API_KEY ?? env.ANTHROPIC_API_KEY;
-    return apiKey ? anthropicProvider({ apiKey, model, baseUrl: a.baseUrl }) : 'set ANTHROPIC_API_KEY (or ZRUN_API_KEY)';
+    return apiKey ? anthropicProvider({ apiKey, model, baseUrl: a.baseUrl, stream: !a.noStream }) : 'set ANTHROPIC_API_KEY (or ZRUN_API_KEY)';
   }
   if (which === 'openai') {
     const apiKey = env.ZRUN_API_KEY ?? env.OPENAI_API_KEY;
     if (!apiKey && !a.baseUrl) return 'set OPENAI_API_KEY (or ZRUN_API_KEY), or pass --base-url for a local endpoint';
-    return openaiProvider({ apiKey, model, baseUrl: a.baseUrl });
+    return openaiProvider({ apiKey, model, baseUrl: a.baseUrl, stream: !a.noStream });
   }
   if (which === 'gemini') {
     // Google's OpenAI-compatible endpoint; the same adapter, a different base URL and key.
     const apiKey = env.ZRUN_API_KEY ?? geminiKey;
-    return apiKey ? openaiProvider({ apiKey, model, baseUrl: a.baseUrl ?? GEMINI_BASE_URL }) : 'set GEMINI_API_KEY (or GOOGLE_API_KEY, or ZRUN_API_KEY)';
+    return apiKey ? openaiProvider({ apiKey, model, baseUrl: a.baseUrl ?? GEMINI_BASE_URL, stream: !a.noStream }) : 'set GEMINI_API_KEY (or GOOGLE_API_KEY, or ZRUN_API_KEY)';
   }
   return `unknown provider "${which}" (anthropic, openai or gemini)`;
 }
@@ -262,7 +269,30 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
   const notes: string[] = [];
   const t0 = Date.now();
   const ctl = new AbortController();
-  process.once('SIGINT', () => ctl.abort());
+  // first Ctrl-C stops cleanly (running commands are killed, the receipt prints); a second one quits at once
+  let presses = 0;
+  const onSigint = () => {
+    if (++presses === 1) {
+      io.err('\nstopping... (press Ctrl-C again to quit immediately)\n');
+      ctl.abort();
+    } else {
+      killAllChildren();
+      process.exit(130);
+    }
+  };
+  process.on('SIGINT', onSigint);
+  let midLine = false;
+  const onDelta = a.noStream
+    ? undefined
+    : (d: Delta) => {
+        if (d.kind === 'text') {
+          io.err(d.text);
+          midLine = !d.text.endsWith('\n');
+        } else if (d.kind === 'call') {
+          io.err(`${midLine ? '\n' : ''}  > ${d.name}\n`);
+          midLine = false;
+        } else io.err(`\n[connection dropped: ${d.reason}; trying again]\n`);
+      };
   const r = await runLoop({
     provider,
     tools: defaultTools(notes, { guardInstalls: !a.allowOutside }),
@@ -278,12 +308,15 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
     gate: a.check ? contractGate(a.check, a.cwd, a.baseline ? baselineRun : undefined) : undefined,
     log: jsonlSink(logFile),
     signal: ctl.signal,
+    onDelta,
   });
+  process.off('SIGINT', onSigint);
+  if (midLine) io.err('\n');
   const last = [...r.messages].reverse().find((m) => m.role === 'assistant' && m.text);
   if (last && last.role === 'assistant' && last.text) io.out(`${last.text}\n`);
   const u = r.usage;
   io.err(
     `\n${r.ending}${r.reason ? ` (${r.reason})` : ''} · ${r.calls} calls · ${Math.round((Date.now() - t0) / 1000)}s · tokens in ${u.input} out ${u.output} cache-read ${u.cacheRead} cache-write ${u.cacheWrite} (total ${totalTokens(u)})${a.price ? ` · $${costOf(u, a.price).toFixed(4)}` : ''}\nlog: ${logFile}\n`,
   );
-  return r.ending === 'passed' || r.ending === 'done' ? 0 : 1;
+  return r.ending === 'passed' || r.ending === 'done' ? 0 : r.ending === 'aborted' ? 130 : 1;
 }

@@ -62,6 +62,25 @@ function killGroup(p: ChildProcess, sig: NodeJS.Signals): void {
   }
 }
 
+/** Every command we started that is still alive. Children run in their own process group, so a terminal Ctrl-C never reaches them: we clean up ourselves. */
+const live = new Set<ChildProcess>();
+let exitHook = false;
+
+function track(p: ChildProcess): void {
+  live.add(p);
+  p.once('exit', () => live.delete(p));
+  if (!exitHook) {
+    exitHook = true;
+    process.on('exit', () => killAllChildren());
+  }
+}
+
+/** Kill every command still running (used on force-quit and at process exit). */
+export function killAllChildren(): void {
+  for (const p of live) killGroup(p, 'SIGKILL');
+  live.clear();
+}
+
 /** Stop a process group politely, then for certain. */
 function stopGroup(p: ChildProcess): void {
   killGroup(p, 'SIGTERM');
@@ -71,6 +90,7 @@ function stopGroup(p: ChildProcess): void {
 function runForeground(command: string, ctx: ToolContext, timeoutS: number): Promise<ToolResult> {
   return new Promise((resolve) => {
     const p = spawn('bash', ['-c', command], { cwd: ctx.root, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    track(p);
     const out = new Collector();
     let timedOut = false;
     let done = false;
@@ -185,6 +205,7 @@ export function makeShellTools(guardInstalls: boolean): Tool[] {
     const file = path.join(dir, `${id}.log`);
     const fd = fs.openSync(file, 'a');
     const child = spawn('bash', ['-c', command], { cwd: ctx.root, stdio: ['ignore', fd, fd], detached: true });
+    track(child);
     fs.closeSync(fd);
     child.unref();
     const job: Job = { id, command, child, file, started: Date.now() };

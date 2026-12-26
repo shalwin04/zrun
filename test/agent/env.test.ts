@@ -67,8 +67,8 @@ test('--no-env parses; the first message carries the snapshot unless it is off',
   try {
     fs.writeFileSync(path.join(d, 'marker.txt'), '');
     const io = { out: () => {}, err: () => {} };
-    await runCode(['do it', '--model', 'm', '--base-url', url, '--cwd', d, '--log', path.join(d, 'a.jsonl')], io, { OPENAI_API_KEY: 'k' });
-    await runCode(['do it', '--model', 'm', '--base-url', url, '--cwd', d, '--no-env', '--log', path.join(d, 'b.jsonl')], io, { OPENAI_API_KEY: 'k' });
+    await runCode(['do it', '--model', 'm', '--base-url', url, '--no-stream', '--cwd', d, '--log', path.join(d, 'a.jsonl')], io, { OPENAI_API_KEY: 'k' });
+    await runCode(['do it', '--model', 'm', '--base-url', url, '--no-stream', '--cwd', d, '--no-env', '--log', path.join(d, 'b.jsonl')], io, { OPENAI_API_KEY: 'k' });
     const first = (b: any) => b.messages.find((m: any) => m.role === 'user').content as string;
     assert.match(first(seen[0]), /Environment \(gathered before the run/);
     assert.match(first(seen[0]), /marker\.txt/);

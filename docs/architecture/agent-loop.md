@@ -12,6 +12,7 @@ src/agent/
     context.ts   what the model sees each turn: stub old tool output, then a deterministic ledger
     caps.ts      head+tail cap on tool output
     retries.ts   similar-failure detector: nudge, then stop
+    (providers/http.ts: retrying POST, abortable backoff, request timeout, SSE reader with idle timeout, stream retry)
     log.ts       JSONL event log and request hashes
     replay.ts    scripted and replay providers (tests and deterministic replays)
   providers/   one file per wire format
@@ -55,3 +56,7 @@ Every request, response, tool call, context change, verify round, gate result an
 - **Context is deterministic.** Old tool output is replaced by stubs, then by a ledger built without a model call, so a replay sees the same requests.
 - **Provider extras round-trip.** Opaque per-call data such as Gemini `thought_signature` is kept on `ToolCall.meta` and echoed back.
 - **Installs are refused outside a container** unless `--allow-outside`.
+
+## Streaming and cancellation
+
+Providers opt in with `stream: true` (the CLI does unless `--no-stream`). `openai` and `anthropic` read server-sent events and fold them into the same `ProviderResponse` as the non-streaming path, so the loop, the log and replay are unchanged; `onDelta` reports text and tool names for live display. The SSE reader ends a stalled stream after `timeoutMs` without data, and `withStreamRetry` repeats the whole request (not on cancel or a final refusal). One abort signal covers everything: an abort during a request, a retry wait, or a tool ends the run as `aborted`. Commands run in their own process group, so a terminal Ctrl-C never reaches them; `shell.ts` tracks live groups and `killAllChildren()` runs on a second Ctrl-C and at process exit.

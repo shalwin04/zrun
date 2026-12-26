@@ -41,9 +41,12 @@ export interface ProviderResponse {
   stop: 'tool_use' | 'end' | 'length';
 }
 
+/** What a streaming provider reports while a reply is still arriving. */
+export type Delta = { kind: 'text'; text: string } | { kind: 'call'; name: string } | { kind: 'retry'; reason: string };
+
 export interface Provider {
   name: string;
-  complete(req: ProviderRequest, signal?: AbortSignal): Promise<ProviderResponse>;
+  complete(req: ProviderRequest, signal?: AbortSignal, onDelta?: (d: Delta) => void): Promise<ProviderResponse>;
 }
 
 export interface ToolContext {

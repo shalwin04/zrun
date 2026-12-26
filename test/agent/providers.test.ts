@@ -140,7 +140,7 @@ test('cli: full run edits a file and the check gates it', async () => {
     );
     let out = '', err = '';
     const log = path.join(d, '..', `zc-${Date.now()}.jsonl`);
-    const code = await runCode(['make a.txt say good', '--model', 'm', '--base-url', s.url, '--cwd', d, '--check', 'grep -q good a.txt', '--log', log], { out: (x) => (out += x), err: (x) => (err += x) }, { OPENAI_API_KEY: 'k' });
+    const code = await runCode(['make a.txt say good', '--model', 'm', '--base-url', s.url, '--no-stream', '--cwd', d, '--check', 'grep -q good a.txt', '--log', log], { out: (x) => (out += x), err: (x) => (err += x) }, { OPENAI_API_KEY: 'k' });
     s.close();
     assert.equal(code, 0, err);
     assert.match(out, /fixed it/);
@@ -183,7 +183,7 @@ test('cli: contract is checked before the run and a failing baseline is told to 
   try {
     const s = await server(() => ({ json: { choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1 } } }));
     let err = '';
-    await runCode(['do it', '--model', 'm', '--base-url', s.url, '--cwd', d, '--check', 'echo missing script >&2; exit 1', '--max-calls', '1', '--log', path.join(d, 'l.jsonl')], { out: () => {}, err: (x) => (err += x) }, { OPENAI_API_KEY: 'k' });
+    await runCode(['do it', '--model', 'm', '--base-url', s.url, '--no-stream', '--cwd', d, '--check', 'echo missing script >&2; exit 1', '--max-calls', '1', '--log', path.join(d, 'l.jsonl')], { out: () => {}, err: (x) => (err += x) }, { OPENAI_API_KEY: 'k' });
     s.close();
     assert.match(err, /contract fails before any change/);
     const first = s.seen[0].body.messages.find((m: any) => m.role === 'user').content;
