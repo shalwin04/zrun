@@ -1,6 +1,7 @@
 import { capOutput } from './caps.js';
 import { applyContext, estimateTokens, type ContextPolicy, type ReportedUsage } from './context.js';
 import { breakdown, requestHash, type EventSink } from './log.js';
+import { renderPlan, type PlanItem } from './resume.js';
 import { NUDGE, RetryWatch, type RetryOptions } from './retries.js';
 import { costOf, totalTokens, zeroUsage, type Delta, type Ending, type Price, type Message, type Provider, type Tool, type ToolCall, type Usage } from './types.js';
 
@@ -45,6 +46,11 @@ export interface RunOptions {
   context?: ContextPolicy;
   /** Notes the model saved with the note tool; carried through compaction. */
   notes?: string[];
+  /** The model's plan (todo tool); carried through compaction like notes. */
+  plan?: PlanItem[];
+  /** Start from this conversation instead of just the task (resuming a run). */
+  initial?: Message[];
+  resumedFrom?: string;
   log?: EventSink;
   signal?: AbortSignal;
   /** Live progress from a streaming provider (reply text, tool names as they appear). */
@@ -76,7 +82,7 @@ export async function runLoop(o: RunOptions): Promise<RunResult> {
 }
 
 async function runLoopInner(o: RunOptions): Promise<RunResult> {
-  const messages: Message[] = [{ role: 'user', text: o.task }];
+  const messages: Message[] = o.initial?.length ? [...o.initial] : [{ role: 'user', text: o.task }];
   const usage = zeroUsage();
   const specs = o.tools.map(({ name, description, schema }) => ({ name, description, schema }));
   const byName = new Map(o.tools.map((t) => [t.name, t]));
@@ -91,6 +97,7 @@ async function runLoopInner(o: RunOptions): Promise<RunResult> {
   let reported: ReportedUsage | undefined;
   const watch = o.similarRetries === false ? undefined : new RetryWatch(o.similarRetries);
 
+  log({ kind: 'start', task: o.task, resumedFrom: o.resumedFrom });
   const finish = (ending: Ending, reason?: string): RunResult => {
     log({ kind: 'end', ending, usage, calls, reason });
     return { ending, reason, messages, usage, calls };
@@ -106,7 +113,7 @@ async function runLoopInner(o: RunOptions): Promise<RunResult> {
 
     let sent = messages;
     if (o.context) {
-      const c = applyContext(messages, o.context, o.notes, reported);
+      const c = applyContext(messages, o.context, [...(o.notes ?? []), ...renderPlan(o.plan ?? [])], reported);
       const stage = c.stage;
       if (stage !== 0) {
         // commit the trim so the next turns extend the same (cache-friendly) prefix

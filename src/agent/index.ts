@@ -5,6 +5,7 @@ export * from './core/caps.js';
 export * from './core/retries.js';
 export * from './core/replay.js';
 export * from './core/context.js';
+export * from './core/resume.js';
 export * from './tools/index.js';
 export * from './providers/anthropic.js';
 export * from './providers/openai.js';

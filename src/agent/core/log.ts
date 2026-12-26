@@ -4,6 +4,7 @@ import type { Ending, Message, ProviderRequest, ProviderResponse, ToolCall, Usag
 
 /** One line of a run's event log. The log is the whole run: enough to replay it without calling a model. */
 export type AgentEvent =
+  | { kind: 'start'; task: string; resumedFrom?: string }
   | { kind: 'request'; n: number; hash: string; messages: number; est?: number; chars?: Breakdown }
   | { kind: 'response'; n: number; response: ProviderResponse }
   | { kind: 'tool'; n: number; call: ToolCall; text: string; isError?: boolean; ms: number }

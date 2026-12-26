@@ -5,7 +5,8 @@ import { dataDir } from '../core/paths.js';
 import { anthropicProvider } from './providers/anthropic.js';
 import { openaiProvider } from './providers/openai.js';
 import { jsonlSink, readEvents, type AgentEvent, type Breakdown } from './core/log.js';
-import { runLoop } from './core/loop.js';
+import { runLoop, VERIFY_PROMPT } from './core/loop.js';
+import { stateFromLog, type PlanItem, type ResumeState } from './core/resume.js';
 import { defaultTools } from './tools/index.js';
 import { envBlock, snapshotEnv } from './env.js';
 import { costOf, parsePrice, totalTokens, type Delta, type Price, type Provider } from './core/types.js';
@@ -23,6 +24,7 @@ export const CODE_HELP = `zrun code: a coding agent loop (API key; no subscripti
   --base-url <url>              OpenAI-compatible endpoint (OpenRouter, Ollama, vLLM, Gemini compat...)
   --check "<command>"           the contract: the run only counts as passed when this exits 0
   --verify                      before finishing, make the model re-check the task from the outside (one extra round)
+  --resume <log|last>           continue a run from its log (add words after it to give the model a new instruction)
   --no-stream                   wait for whole replies instead of streaming them (no live output)
   --no-env                      do not send the environment snapshot (installed tools, project files) with the task
   --baseline                    if --check already fails before the run, it passes when it fails no worse (same failures, nothing new)
@@ -44,7 +46,7 @@ Exit code: 0 passed or done, 1 failed (budget, stuck, gate), 2 usage error.
 export const SYSTEM_PROMPT = `You are a coding agent working in a project directory. Make the requested change with the smallest correct edit.
 Work like this: look before you edit (find, grep, read), change files with replace (exact old text to new text), or write for a new file, then run the project's tests or checks with bash. If a check fails, read the failure and fix the cause; do not weaken or delete tests to make them pass.
 Do not create files with shell heredocs: use write. Prefer testing code that already exists; add new source code only if the task needs it, and do not edit package.json, lockfiles or config to make a check pass.
-Keep tool output small: narrow greps, pipe long command output through head or tail. Read a whole file in one call when it is under about 300 lines instead of many small ranges. When you need several independent reads, greps or finds, issue them together in one response instead of one at a time. Save decisions you will need later with the note tool.
+Keep tool output small: narrow greps, pipe long command output through head or tail. Read a whole file in one call when it is under about 300 lines instead of many small ranges. When you need several independent reads, greps or finds, issue them together in one response instead of one at a time. For a task with several steps keep a short plan with the todo tool and update it as you go. Save decisions you will need later with the note tool.
 Commands stop after two minutes by default. For installs, builds or long test runs pass timeout_seconds, or start them with background:true and check on them with the job tool; do not poll with sleep loops.
 When the work is done, stop calling tools and say what you changed in one or two sentences.`;
 
@@ -65,6 +67,7 @@ export interface CodeArgs {
   verify: boolean;
   noEnv: boolean;
   noStream: boolean;
+  resume?: string;
   cwd: string;
   log?: string;
   system?: string;
@@ -112,6 +115,7 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
       case '--check': a.check = v; break;
       case '--cwd': a.cwd = path.resolve(v); break;
       case '--log': a.log = path.resolve(v); break;
+      case '--resume': a.resume = v; break;
       case '--system': a.system = v.startsWith('@') ? fs.readFileSync(v.slice(1), 'utf8') : v; break;
       case '--price': { const p = parsePrice(v); if (typeof p === 'string') return p; a.price = p; break; }
       case '--max-cost': case '--max-calls': case '--max-tokens': case '--max-minutes': case '--context': {
@@ -128,7 +132,7 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
     }
   }
   a.task = rest.join(' ').trim();
-  if (!a.task) return 'a task is required';
+  if (!a.task && !a.resume) return 'a task is required';
   if (a.maxCost && !a.price) return '--max-cost needs --price';
   if (a.baseline && !a.check) return '--baseline needs --check';
   return a;
@@ -281,9 +285,28 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
   }
   const logFile = a.log ?? path.join(dataDir(), 'code-runs', `${new Date().toISOString().replace(/[:.]/g, '-')}.jsonl`);
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
+  let resumed: ResumeState | undefined;
+  if (a.resume) {
+    const dir = path.join(dataDir(), 'code-runs');
+    const f = a.resume === 'last' ? (fs.existsSync(dir) ? fs.readdirSync(dir).filter((x) => x.endsWith('.jsonl')).sort().map((x) => path.join(dir, x)).pop() : undefined) : path.resolve(a.resume);
+    if (!f || !fs.existsSync(f)) {
+      io.err(`zrun code: no log to resume (${a.resume})\n`);
+      return 2;
+    }
+    const st = stateFromLog(readEvents(f), VERIFY_PROMPT);
+    if (typeof st === 'string') {
+      io.err(`zrun code: ${st}\n`);
+      return 2;
+    }
+    const lastMsg = st.messages[st.messages.length - 1]!;
+    if (a.task) st.messages.push({ role: 'user', text: a.task });
+    else if (lastMsg.role === 'assistant') st.messages.push({ role: 'user', text: 'Continue with the task from where you stopped. If it is already complete, say so.' });
+    resumed = st;
+    io.err(`resuming ${path.basename(f)}: ${st.messages.length} messages, ${st.notes.length} notes, ${st.plan.length} plan items\n`);
+  }
   let task = a.task;
   let baselineRun: ContractRun | undefined;
-  if (a.check) {
+  if (a.check && !resumed) {
     // run the contract once before any work: a contract that cannot pass is worth knowing about before 20 model calls are spent
     baselineRun = await runContract(a.check, a.cwd);
     if (baselineRun.code === 0) io.err(`note: \`${a.check}\` already passes before any change; the task may need a failing check first\n`);
@@ -293,8 +316,10 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
       task = `${a.task}\n\nThe contract command is \`${a.check}\`. Before you started it failed with:\n${tail}\nIf that failure is about the command itself (for example a missing script), say so and propose the right command. If it is a failure unrelated to your task, do not try to fix it: make your change, check it with a narrower command, and finish.${a.baseline ? ' The run counts as passed if the contract fails no worse than it did before.' : ''}`;
     }
   }
-  if (!a.noEnv) task = `${task}\n\n${envBlock(await snapshotEnv(a.cwd))}`;
-  const notes: string[] = [];
+  if (resumed) task = resumed.task;
+  else if (!a.noEnv) task = `${task}\n\n${envBlock(await snapshotEnv(a.cwd))}`;
+  const notes: string[] = resumed ? [...resumed.notes] : [];
+  const plan: PlanItem[] = resumed ? [...resumed.plan] : [];
   const t0 = Date.now();
   const ctl = new AbortController();
   // first Ctrl-C stops cleanly (running commands are killed, the receipt prints); a second one quits at once
@@ -323,8 +348,11 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
       };
   const r = await runLoop({
     provider,
-    tools: defaultTools(notes, { guardInstalls: !a.allowOutside }),
+    tools: defaultTools(notes, { guardInstalls: !a.allowOutside, plan }),
     notes,
+    plan,
+    initial: resumed?.messages,
+    resumedFrom: a.resume,
     system: a.system ? `${SYSTEM_PROMPT}\n\n${a.system}` : SYSTEM_PROMPT,
     task,
     root: a.cwd,

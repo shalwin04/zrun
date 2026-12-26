@@ -23,6 +23,7 @@ zrun code "fix the failing parser test" --model <model> --check "npm test"
 - **Long commands do not wedge the run.** A shell command is stopped after two minutes by default, together with everything it started, and the model is told how to ask for more (`timeout_seconds`, up to 30 minutes, never past `--max-minutes`). It can also start a command in the background and check on it with the `job` tool instead of polling with `sleep`. Background jobs are stopped when the run ends.
 - **The model starts oriented.** Before the first call, zrun gathers an environment snapshot (OS, which tools are installed with their versions, project files, `package.json` scripts, git state) and sends it with the task, so the model does not spend its first calls on `which` and `--version`. `--no-env` turns it off.
 - **No unprompted installs.** Package installs and `sudo` are refused unless you pass `--allow-outside`, which is meant for throwaway containers.
+- **Plan and resume.** For long tasks the model keeps a plan with the `todo` tool; the plan and its notes survive context trimming. Every run is logged as it goes, so a run that was killed, crashed or hit a budget can be continued with `zrun code --resume <log|last> [new instruction]`: the conversation, notes and plan are rebuilt from the log, and a command that was cut off mid-way is marked as interrupted so the model runs it again if needed. Logs from before 0.3.1 have no start record and cannot be resumed.
 - **Runs can be read back.** `zrun code inspect last` prints one line per model call and tool result. `zrun code inspect --tokens last` prints, for each request, how many characters went to the system prompt, tool definitions, task, replies, call arguments, provider metadata (such as Gemini thought signatures), and tool results, next to the tokens the provider billed.
 - **Every run is recorded** as a JSONL event log that can be replayed without calling a model.
 
@@ -44,6 +45,7 @@ Keys come from the environment only: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEM
 | `--price` | dollars per million tokens, `in,out[,cacheRead[,cacheWrite]]`; shows the run's cost |
 | `--max-cost` | stop when the spend reaches this many dollars (needs `--price`) |
 | `--allow-outside` | file tools may touch any path; only for throwaway containers such as benchmark sandboxes |
+| `--resume` | continue from a log (`last` = most recent); words after it become a new instruction |
 | `--context` | trim history above this many estimated tokens (0 = never) |
 | `--cwd` | workspace directory |
 | `--log` | event log file |

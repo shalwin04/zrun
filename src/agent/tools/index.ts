@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { makeShellTools } from './shell.js';
 import type { Tool } from '../core/types.js';
+import { parsePlan, renderPlan, type PlanItem } from '../core/resume.js';
 
 /** Resolve a path inside the root. Anything that escapes the root (including via symlink) is refused. */
 export function safePath(root: string, p: unknown, allowOutside = false): string {
@@ -209,4 +210,19 @@ export function noteTool(store: string[]): Tool {
 
 export { makeShellTools } from './shell.js';
 
-export const defaultTools = (notes: string[] = [], o: { guardInstalls?: boolean } = {}): Tool[] => [readTool, writeTool, replaceTool, editTool, findTool, grepTool, ...makeShellTools(o.guardInstalls === true), noteTool(notes)];
+/** The model's own plan for a long task: it rewrites the whole list each time. Survives compaction and resume. */
+export function todoTool(plan: PlanItem[]): Tool {
+  return {
+    name: 'todo',
+    description: 'Write or update your plan for a multi-step task. Pass the full list each time: items:[{text, status:"todo"|"doing"|"done"}]. Keep one item "doing". Use it for tasks with more than a few steps; skip it for small ones.',
+    schema: { type: 'object', properties: { items: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, status: { type: 'string' } }, required: ['text'] } } }, required: ['items'] },
+    async run(a) {
+      const next = parsePlan(a.items);
+      if (!next) return { text: 'items must be a list of {text, status} objects', isError: true };
+      plan.splice(0, plan.length, ...next);
+      return { text: renderPlan(plan).join('\n') || '(empty plan)' };
+    },
+  };
+}
+
+export const defaultTools = (notes: string[] = [], o: { guardInstalls?: boolean; plan?: PlanItem[] } = {}): Tool[] => [readTool, writeTool, replaceTool, editTool, findTool, grepTool, ...makeShellTools(o.guardInstalls === true), noteTool(notes), todoTool(o.plan ?? [])];

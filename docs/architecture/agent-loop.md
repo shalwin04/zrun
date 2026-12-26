@@ -13,7 +13,8 @@ src/agent/
     caps.ts      head+tail cap on tool output
     retries.ts   similar-failure detector: nudge, then stop
     (providers/http.ts: retrying POST, abortable backoff, request timeout, SSE reader with idle timeout, stream retry)
-    log.ts       JSONL event log and request hashes
+    log.ts       JSONL event log (start, request, response, tool, ...) and request hashes
+    resume.ts    plan items; rebuild messages, notes and plan from a log (`--resume`)
     replay.ts    scripted and replay providers (tests and deterministic replays)
   providers/   one file per wire format
     anthropic.ts Messages API with cache marks
