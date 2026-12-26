@@ -7,6 +7,7 @@ import { openaiProvider } from './providers/openai.js';
 import { jsonlSink, readEvents, type AgentEvent } from './core/log.js';
 import { runLoop } from './core/loop.js';
 import { defaultTools } from './tools/index.js';
+import { envBlock, snapshotEnv } from './env.js';
 import { costOf, parsePrice, totalTokens, type Price, type Provider } from './core/types.js';
 
 export const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai';
@@ -21,6 +22,7 @@ export const CODE_HELP = `zrun code: a coding agent loop (API key; no subscripti
   --base-url <url>              OpenAI-compatible endpoint (OpenRouter, Ollama, vLLM, Gemini compat...)
   --check "<command>"           the contract: the run only counts as passed when this exits 0
   --verify                      before finishing, make the model re-check the task from the outside (one extra round)
+  --no-env                      do not send the environment snapshot (installed tools, project files) with the task
   --baseline                    if --check already fails before the run, it passes when it fails no worse (same failures, nothing new)
   --max-calls <n>               model call budget (default 60)
   --max-tokens <n>              total token budget (default 2000000)
@@ -59,13 +61,14 @@ export interface CodeArgs {
   allowOutside: boolean;
   baseline: boolean;
   verify: boolean;
+  noEnv: boolean;
   cwd: string;
   log?: string;
   system?: string;
 }
 
 export function parseCodeArgs(argv: string[]): CodeArgs | string {
-  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, baseline: false, verify: false, cwd: process.cwd() };
+  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, baseline: false, verify: false, noEnv: false, cwd: process.cwd() };
   const num = (v: string | undefined, name: string): number | string => {
     const n = Number(v);
     return v !== undefined && Number.isFinite(n) && n >= 0 ? n : `${name} needs a non-negative number`;
@@ -79,6 +82,10 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
     }
     if (k === '--allow-outside') {
       a.allowOutside = true;
+      continue;
+    }
+    if (k === '--no-env') {
+      a.noEnv = true;
       continue;
     }
     if (k === '--verify') {
@@ -251,6 +258,7 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
       task = `${a.task}\n\nThe contract command is \`${a.check}\`. Before you started it failed with:\n${tail}\nIf that failure is about the command itself (for example a missing script), say so and propose the right command. If it is a failure unrelated to your task, do not try to fix it: make your change, check it with a narrower command, and finish.${a.baseline ? ' The run counts as passed if the contract fails no worse than it did before.' : ''}`;
     }
   }
+  if (!a.noEnv) task = `${task}\n\n${envBlock(await snapshotEnv(a.cwd))}`;
   const notes: string[] = [];
   const t0 = Date.now();
   const ctl = new AbortController();

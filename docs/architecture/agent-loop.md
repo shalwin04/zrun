@@ -18,6 +18,7 @@ src/agent/
     openai.ts    chat completions (also Gemini's OpenAI-compatible endpoint)
     http.ts      POST with retry; a spending-cap 429 is not retried
   tools/       read, edit (hash-checked), find, grep, bash (install guard), note
+  env.ts       environment snapshot sent with the task (tools, versions, project files)
   cli.ts       `zrun code` and `zrun code inspect`: flag parsing, preflight, provider choice
 ```
 

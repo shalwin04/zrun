@@ -7,4 +7,5 @@ export * from './core/context.js';
 export * from './tools/index.js';
 export * from './providers/anthropic.js';
 export * from './providers/openai.js';
+export * from './env.js';
 export * from './cli.js';
