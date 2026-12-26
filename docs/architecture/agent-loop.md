@@ -9,7 +9,7 @@ src/agent/
   core/        provider-neutral loop; knows nothing about HTTP or the filesystem layout
     types.ts     Message, ToolCall, Usage, Price, Provider and Tool interfaces
     loop.ts      runLoop: the turn cycle, budgets, gate, stuck detector, verify round
-    context.ts   what the model sees each turn: stub old tool output, then a deterministic ledger
+    context.ts   what the model sees each turn: stub old output, textualize old calls, then a deterministic ledger; sized by the provider's reported tokens
     caps.ts      head+tail cap on tool output
     retries.ts   similar-failure detector: nudge, then stop
     (providers/http.ts: retrying POST, abortable backoff, request timeout, SSE reader with idle timeout, stream retry)
@@ -53,7 +53,7 @@ Every request, response, tool call, context change, verify round, gate result an
 - **The contract decides done.** The model saying it is finished is not enough; the `--check` command must pass (or, with `--baseline`, fail no worse than it did before the run).
 - **Budgets are hard stops.** Calls, tokens, minutes and dollars (dollars need a user-supplied `--price`; there is no built-in price table).
 - **Edits cannot clobber.** `read` returns a hash per line; `edit` takes the hashes and fails if the file changed underneath.
-- **Context is deterministic.** Old tool output is replaced by stubs, then by a ledger built without a model call, so a replay sees the same requests.
+- **Context is deterministic.** Old tool output is replaced by stubs, old calls by one-line text (which also drops provider metadata such as thought signatures), then by a ledger built without a model call (it reads textualized lines too), so a replay sees the same requests.
 - **Provider extras round-trip.** Opaque per-call data such as Gemini `thought_signature` is kept on `ToolCall.meta` and echoed back.
 - **Installs are refused outside a container** unless `--allow-outside`.
 

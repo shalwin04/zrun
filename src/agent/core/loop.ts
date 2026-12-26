@@ -1,5 +1,5 @@
 import { capOutput } from './caps.js';
-import { applyContext, type ContextPolicy } from './context.js';
+import { applyContext, estimateTokens, type ContextPolicy, type ReportedUsage } from './context.js';
 import { requestHash, type EventSink } from './log.js';
 import { NUDGE, RetryWatch, type RetryOptions } from './retries.js';
 import { costOf, totalTokens, zeroUsage, type Delta, type Ending, type Price, type Message, type Provider, type Tool, type ToolCall, type Usage } from './types.js';
@@ -88,6 +88,7 @@ async function runLoopInner(o: RunOptions): Promise<RunResult> {
   let verified = false;
   let lastSig = '';
   let repeats = 0;
+  let reported: ReportedUsage | undefined;
   const watch = o.similarRetries === false ? undefined : new RetryWatch(o.similarRetries);
 
   const finish = (ending: Ending, reason?: string): RunResult => {
@@ -105,17 +106,18 @@ async function runLoopInner(o: RunOptions): Promise<RunResult> {
 
     let sent = messages;
     if (o.context) {
-      const c = applyContext(messages, o.context, o.notes);
+      const c = applyContext(messages, o.context, o.notes, reported);
       const stage = c.stage;
       if (stage !== 0) {
         // commit the trim so the next turns extend the same (cache-friendly) prefix
         messages.splice(0, messages.length, ...c.messages);
+        reported = undefined; // the old count no longer matches the trimmed history
         log({ kind: 'context', n, stage, messages: messages.length });
       }
       sent = messages;
     }
     const req = { system: o.system, messages: sent, tools: specs };
-    log({ kind: 'request', n, hash: requestHash(req), messages: messages.length });
+    log({ kind: 'request', n, hash: requestHash(req), messages: messages.length, est: estimateTokens(sent) });
     let res;
     try {
       res = await o.provider.complete(req, o.signal, o.onDelta);
@@ -124,6 +126,7 @@ async function runLoopInner(o: RunOptions): Promise<RunResult> {
       return finish('error', e instanceof Error ? e.message : String(e));
     }
     calls++;
+    reported = { tokens: res.usage.input + res.usage.cacheRead + res.usage.cacheWrite, at: sent.length };
     usage.input += res.usage.input;
     usage.output += res.usage.output;
     usage.cacheRead += res.usage.cacheRead;

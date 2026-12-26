@@ -101,7 +101,7 @@ test('context: stage 1 stubs old output, stage 2 builds a ledger and keeps pairi
   assert.equal(s1.stage, 1);
   assert.ok(s1.messages.some((m) => m.role === 'tool' && m.text.startsWith('[output elided')));
   const s2 = applyContext(msgs, { softTokens: 500, keepRecent: 6 }, ['use pnpm']);
-  assert.equal(s2.stage, 2);
+  assert.equal(s2.stage, 3);
   assert.ok(s2.messages.length < msgs.length);
   assert.notEqual(s2.messages[1]!.role, 'tool');
   const first = s2.messages[0]!;
