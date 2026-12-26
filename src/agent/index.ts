@@ -2,6 +2,7 @@ export * from './core/types.js';
 export * from './core/loop.js';
 export * from './core/log.js';
 export * from './core/caps.js';
+export * from './core/retries.js';
 export * from './core/replay.js';
 export * from './core/context.js';
 export * from './tools/index.js';

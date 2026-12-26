@@ -1,6 +1,7 @@
 import { capOutput } from './caps.js';
 import { applyContext, type ContextPolicy } from './context.js';
 import { requestHash, type EventSink } from './log.js';
+import { NUDGE, RetryWatch, type RetryOptions } from './retries.js';
 import { costOf, totalTokens, zeroUsage, type Ending, type Price, type Message, type Provider, type Tool, type ToolCall, type Usage } from './types.js';
 
 export interface Budget {
@@ -30,6 +31,8 @@ export interface RunOptions {
   toolTimeoutMs?: number;
   /** The same tool call this many times in a row ends the run as stuck. */
   stuckLimit?: number;
+  /** Failing attempts that are similar but not identical, with nothing changed in between: nudge, then stop. false turns it off. */
+  similarRetries?: RetryOptions | false;
   /**
    * The contract gate: runs when the model says it is done. Return null if the work satisfies the contract, or text describing what
    * is still wrong (it is sent back as the next message). This is what makes "done" a check instead of a feeling.
@@ -83,6 +86,7 @@ async function runLoopInner(o: RunOptions): Promise<RunResult> {
   let verified = false;
   let lastSig = '';
   let repeats = 0;
+  const watch = o.similarRetries === false ? undefined : new RetryWatch(o.similarRetries);
 
   const finish = (ending: Ending, reason?: string): RunResult => {
     log({ kind: 'end', ending, usage, calls, reason });
@@ -150,11 +154,16 @@ async function runLoopInner(o: RunOptions): Promise<RunResult> {
 
     // independent calls in one response run in parallel
     const results = await Promise.all(res.calls.map((c) => runTool(c, byName.get(c.name), o, cap, started)));
+    let similarStuck = '';
     results.forEach((r, i) => {
       const c = res.calls[i]!;
+      const w = watch?.observe(c, r.isError);
+      if (w?.verdict === 'nudge') r.text += NUDGE(w.count);
+      if (w?.verdict === 'stuck') similarStuck = `${c.name}: ${w.count} similar failed attempts with no change in between`;
       log({ kind: 'tool', n, call: c, text: r.text, isError: r.isError, ms: r.ms });
       messages.push({ role: 'tool', callId: c.id, name: c.name, text: r.text, isError: r.isError });
     });
+    if (similarStuck) return finish('stuck', similarStuck);
   }
 }
 

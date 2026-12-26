@@ -14,7 +14,7 @@ zrun code "fix the failing parser test" --model <model> --check "npm test"
 
 - **The contract decides when it is done.** With `--check "<command>"`, the run only counts as passed when the command exits 0. If the model says it is finished but the check fails, the failure is sent back and the run continues, up to a limit.
 - **Budgets are hard stops.** `--max-calls`, `--max-tokens` and `--max-minutes` end the run with a clear reason instead of burning money.
-- **Stuck runs end.** The same tool call repeated several times in a row ends the run as stuck.
+- **Stuck runs end.** The same tool call repeated several times in a row ends the run as stuck. So does a run of similar failing attempts with nothing changed in between (the same command with small variations): the model gets a nudge on the fourth failure, to stop varying and try something different, and the run ends if it reaches eight. Editing a file or running a command that writes one starts a fresh count.
 - **Edits are checked.** The model reads lines with a short hash and an edit only applies if those lines are still what it saw.
 - **Output is capped.** Long tool output keeps its head and tail, and old output is trimmed from the history once it grows past `--context` tokens (default 60000), with a plain ledger of what was done so far.
 - **The contract is checked before the run.** If `--check` already fails, you see the failure at once and the model is told, so a contract that cannot pass (for example a missing `npm test` script) is caught in the first call instead of the twentieth.

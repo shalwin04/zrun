@@ -11,6 +11,7 @@ src/agent/
     loop.ts      runLoop: the turn cycle, budgets, gate, stuck detector, verify round
     context.ts   what the model sees each turn: stub old tool output, then a deterministic ledger
     caps.ts      head+tail cap on tool output
+    retries.ts   similar-failure detector: nudge, then stop
     log.ts       JSONL event log and request hashes
     replay.ts    scripted and replay providers (tests and deterministic replays)
   providers/   one file per wire format
