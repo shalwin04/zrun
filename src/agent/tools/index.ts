@@ -27,6 +27,7 @@ const str = (a: Record<string, unknown>, k: string): string => {
 
 export const readTool: Tool = {
   name: 'read',
+  readOnly: true,
   description: 'Read a file. Each line is prefixed "N#hash|" so edits can name lines safely. Use start/end to read a range.',
   schema: { type: 'object', properties: { path: { type: 'string' }, start: { type: 'number' }, end: { type: 'number' } }, required: ['path'] },
   async run(a, ctx) {
@@ -82,6 +83,7 @@ const walk = (dir: string, out: string[], root: string): void => {
 
 export const findTool: Tool = {
   name: 'find',
+  readOnly: true,
   description: 'List files whose path contains the given substring (empty = all files). Skips build output and dependency directories (.git, node_modules, .next, dist, build...).',
   schema: { type: 'object', properties: { contains: { type: 'string' } } },
   async run(a, ctx) {
@@ -94,6 +96,7 @@ export const findTool: Tool = {
 
 export const grepTool: Tool = {
   name: 'grep',
+  readOnly: true,
   description: 'Search file contents with a JavaScript regular expression. Returns path:line:text.',
   schema: { type: 'object', properties: { pattern: { type: 'string' } }, required: ['pattern'] },
   async run(a, ctx) {

@@ -68,6 +68,8 @@ export interface Tool extends ToolSpec {
   run(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult>;
   /** The tool enforces its own timeout (and cleans up after it), so the loop does not cut it off. */
   selfTimed?: boolean;
+  /** Changes nothing: calls to read-only tools in one response may run at the same time. */
+  readOnly?: boolean;
   /** Called once when the run ends: stop anything the tool left running. */
   dispose?(): void;
 }

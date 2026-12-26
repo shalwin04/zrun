@@ -158,8 +158,8 @@ async function runLoopInner(o: RunOptions): Promise<RunResult> {
     }
     if (repeats >= (o.stuckLimit ?? 4)) return finish('stuck', `${res.calls[res.calls.length - 1]?.name} repeated ${repeats} times`);
 
-    // independent calls in one response run in parallel
-    const results = await Promise.all(res.calls.map((c) => runTool(c, byName.get(c.name), o, cap, started)));
+    // runs of read-only calls (read, grep, find) go at the same time; anything that changes state runs alone, in the order given
+    const results = await runCalls(res.calls, byName, o, cap, started);
     let similarStuck = '';
     results.forEach((r, i) => {
       const c = res.calls[i]!;
@@ -171,6 +171,21 @@ async function runLoopInner(o: RunOptions): Promise<RunResult> {
     });
     if (similarStuck) return finish('stuck', similarStuck);
   }
+}
+
+const MAX_PARALLEL = 4;
+
+async function runCalls(calls: ToolCall[], byName: Map<string, Tool>, o: RunOptions, cap: number, started: number): Promise<Array<{ text: string; isError?: boolean; ms: number }>> {
+  const out: Array<{ text: string; isError?: boolean; ms: number }> = [];
+  let i = 0;
+  while (i < calls.length) {
+    let j = i;
+    while (j < calls.length && j - i < MAX_PARALLEL && byName.get(calls[j]!.name)?.readOnly) j++;
+    if (j === i) j = i + 1; // not read-only (or unknown): alone
+    out.push(...(await Promise.all(calls.slice(i, j).map((c) => runTool(c, byName.get(c.name), o, cap, started)))));
+    i = j;
+  }
+  return out;
 }
 
 async function runTool(c: ToolCall, tool: Tool | undefined, o: RunOptions, cap: number, started: number): Promise<{ text: string; isError?: boolean; ms: number }> {
