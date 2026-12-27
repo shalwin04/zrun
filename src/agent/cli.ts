@@ -6,6 +6,7 @@ import { anthropicProvider } from './providers/anthropic.js';
 import { openaiProvider } from './providers/openai.js';
 import { jsonlSink, readEvents, type AgentEvent, type Breakdown } from './core/log.js';
 import { runLoop, VERIFY_PROMPT } from './core/loop.js';
+import { createSandbox, type SandboxMode } from './sandbox/index.js';
 import { defaultPolicy, parseAllow } from './core/permissions.js';
 import readline from 'node:readline';
 import { stateFromLog, type PlanItem, type ResumeState } from './core/resume.js';
@@ -28,6 +29,7 @@ export const CODE_HELP = `zrun code: a coding agent loop (API key; no subscripti
   --verify                      before finishing, make the model re-check the task from the outside (one extra round)
   --resume <log|last>           continue a run from its log (add words after it to give the model a new instruction)
   --allow <kinds>               approve kinds of action up front instead of being asked: install, sudo, net, publish, delete, secrets, outside, or all
+  --sandbox <off|auto|strict>   confine commands: writes only in the project, credentials hidden, network only to registries and git hosts (default auto: use it where available)
   --allow-net <hosts>           hosts reachable without asking, besides package registries and git hosts (comma list, or all)
   --no-stream                   wait for whole replies instead of streaming them (no live output)
   --no-env                      do not send the environment snapshot (installed tools, project files) with the task
@@ -68,6 +70,7 @@ export interface CodeArgs {
   maxCost: number;
   allowOutside: boolean;
   allow: string[];
+  sandbox: SandboxMode;
   allowNet: string[];
   baseline: boolean;
   verify: boolean;
@@ -80,7 +83,7 @@ export interface CodeArgs {
 }
 
 export function parseCodeArgs(argv: string[]): CodeArgs | string {
-  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, allow: [], allowNet: [], baseline: false, verify: false, noEnv: false, noStream: false, cwd: process.cwd() };
+  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, allow: [], sandbox: 'auto', allowNet: [], baseline: false, verify: false, noEnv: false, noStream: false, cwd: process.cwd() };
   const num = (v: string | undefined, name: string): number | string => {
     const n = Number(v);
     return v !== undefined && Number.isFinite(n) && n >= 0 ? n : `${name} needs a non-negative number`;
@@ -127,6 +130,7 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
         a.allow.push(...p.kinds);
         break;
       }
+      case '--sandbox': if (v !== 'off' && v !== 'auto' && v !== 'strict') return '--sandbox must be off, auto or strict'; a.sandbox = v; break;
       case '--allow-net': a.allowNet.push(...v.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean)); break;
       case '--resume': a.resume = v; break;
       case '--system': a.system = v.startsWith('@') ? fs.readFileSync(v.slice(1), 'utf8') : v; break;
@@ -357,6 +361,13 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
   }
   if (resumed) task = resumed.task;
   else if (!a.noEnv) task = `${task}\n\n${envBlock(await snapshotEnv(a.cwd))}`;
+  // inside a throwaway container (--allow-outside) the container is the sandbox
+  const sb = await createSandbox({ mode: a.allowOutside ? 'off' : a.sandbox, hosts: a.allowNet });
+  if (sb.error) {
+    io.err(`zrun code: ${sb.error}\n`);
+    return 2;
+  }
+  if (!a.allowOutside) io.err(`${sb.note}\n`);
   const notes: string[] = resumed ? [...resumed.notes] : [];
   const plan: PlanItem[] = resumed ? [...resumed.plan] : [];
   const t0 = Date.now();
@@ -387,7 +398,7 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
       };
   const r = await runLoop({
     provider,
-    tools: defaultTools(notes, { plan }),
+    tools: defaultTools(notes, { plan, sandbox: sb.sandbox }),
     hooks: defaultPolicy({ root: a.cwd, allow: a.allow, hosts: a.allowNet, allowOutside: a.allowOutside }),
     ask: io.ask ?? (process.stdin.isTTY ? ttyAsker(io.err) : undefined),
     notes,
@@ -408,6 +419,7 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
     onDelta,
   });
   process.off('SIGINT', onSigint);
+  sb.sandbox?.close();
   if (midLine) io.err('\n');
   const last = [...r.messages].reverse().find((m) => m.role === 'assistant' && m.text);
   if (last && last.role === 'assistant' && last.text) io.out(`${last.text}\n`);

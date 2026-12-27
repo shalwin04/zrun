@@ -12,3 +12,4 @@ export * from './providers/openai.js';
 export * from './env.js';
 export * from './cli.js';
 export * from './core/permissions.js';
+export * from './sandbox/index.js';

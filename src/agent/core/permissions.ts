@@ -1,9 +1,10 @@
 import path from 'node:path';
 import os from 'node:os';
 import type { Tool, ToolCall } from './types.js';
+import type { Grant } from '../sandbox/spec.js';
 
 /** What to do with a tool call before it runs. */
-export type Decision = { action: 'allow' } | { action: 'ask'; kind: string; reason: string; summary: string } | { action: 'deny'; reason: string };
+export type Decision = { action: 'allow'; grant?: Grant } | { action: 'ask'; kind: string; reason: string; summary: string; grant?: Grant } | { action: 'deny'; reason: string };
 
 export interface Hooks {
   /** Called before every tool call. Returning nothing means allow. */
@@ -66,7 +67,7 @@ export function defaultPolicy(o: PolicyOptions): Hooks {
   const all = allowed.has('all');
   const hosts = [...DEFAULT_HOSTS, ...(o.hosts ?? [])];
   const netAll = allowed.has('net') || o.hosts?.includes('all');
-  const need = (kind: Kind, reason: string, summary: string): Decision => (all || allowed.has(kind) ? { action: 'allow' } : { action: 'ask', kind, reason, summary });
+  const need = (kind: Kind, reason: string, summary: string, grant?: Grant): Decision => (all || allowed.has(kind) ? { action: 'allow', grant } : { action: 'ask', kind, reason, summary, grant });
   const home = os.homedir();
 
   return {
@@ -78,11 +79,11 @@ export function defaultPolicy(o: PolicyOptions): Hooks {
         // inside a throwaway container (--allow-outside) installs and the network are the point; the hard denials above still apply
         if (o.allowOutside) return { action: 'allow' };
         const sum = `bash: ${short(cmd)}`;
-        if (SUDO.test(cmd)) return need('sudo', 'runs with elevated rights', sum);
-        if (INSTALL.test(cmd)) return need('install', 'changes installed packages (project or machine)', sum);
-        if (PUBLISH.test(cmd)) return need('publish', 'publishes or pushes to a remote', sum);
+        if (SUDO.test(cmd)) return need('sudo', 'runs with elevated rights', sum, { open: true });
+        if (INSTALL.test(cmd)) return need('install', 'changes installed packages (project or machine)', sum, { open: true });
+        if (PUBLISH.test(cmd)) return need('publish', 'publishes or pushes to a remote', sum, { open: true });
         const bad = hostsIn(cmd).filter((h) => !hostOk(h, hosts));
-        if (bad.length && !netAll) return need('net', `contacts ${bad.join(', ')}, which is not a package registry or git host`, sum);
+        if (bad.length && !netAll) return need('net', `contacts ${bad.join(', ')}, which is not a package registry or git host`, sum, { hosts: bad });
         if (SECRETS.test(cmd)) return need('secrets', 'touches credentials or environment secrets', sum);
         if (DELETE.test(cmd) && !/\brm\s+-[a-zA-Z]*\s+(\.\/)?(node_modules|dist|build|out|coverage|\.next|__pycache__|\.cache|tmp|\/tmp\/[\w./-]+)\/?(\s|$)/.test(cmd)) return need('delete', 'deletes many files or discards work', sum);
         return { action: 'allow' };

@@ -13,6 +13,7 @@ src/agent/
     caps.ts      head+tail cap on tool output
     retries.ts   similar-failure detector: nudge, then stop
     (providers/http.ts: retrying POST, abortable backoff, request timeout, SSE reader with idle timeout, stream retry)
+    sandbox/     SandboxSpec (versioned JSON contract), seatbelt.ts, bwrap.ts, proxy.ts (host allowlist), index.ts (detect, create)
     permissions.ts  hooks (beforeTool/afterTool), default policy: allow / ask / deny, --allow kinds and hosts
     log.ts       JSONL event log (start, request, response, tool, ...) and request hashes
     resume.ts    plan items; rebuild messages, notes and plan from a log (`--resume`)
@@ -66,3 +67,7 @@ Providers opt in with `stream: true` (the CLI does unless `--no-stream`). `opena
 ## Permissions
 
 Every tool call passes `hooks.beforeTool`. The default policy (`core/permissions.ts`) returns allow, ask (kind, reason, summary) or deny. Asks go to `RunOptions.ask` one at a time before a batch starts; with no asker they become a refusal that tells the model not to retry. Outcomes are logged as `permission` events. The same seam is where file claims (zrun term) and the sandbox will attach.
+
+## Sandbox
+
+`bash` and background jobs spawn through `sandbox.wrap(command, cwd, grant)`, which returns what to run instead of `bash -c`. The input is a `SandboxSpec` (plain, versioned JSON: backend, cwd, writable paths, denied-read paths, network none/proxy/open), so the confining side can later be a separate binary (the planned Rust helper) without the loop changing. macOS: `sandbox-exec` with a generated profile; network is denied except the local allowlist proxy (`HTTP(S)_PROXY` is set for the child). Linux: `bwrap` with a read-only root, writable project and caches, hidden credential paths, and no network namespace sharing unless the call holds a `grant` (the permission layer returns grants for approved installs, publishes and hosts). Known limits: Linux has no per-host filtering yet (all or nothing per call); non-HTTP protocols such as `ssh` do not go through the proxy; Windows has no backend.

@@ -2,6 +2,7 @@ import { capOutput } from './caps.js';
 import { applyContext, estimateTokens, type ContextPolicy, type ReportedUsage } from './context.js';
 import { breakdown, requestHash, type AgentEvent, type EventSink } from './log.js';
 import type { Hooks } from './permissions.js';
+import type { Grant } from '../sandbox/spec.js';
 import { renderPlan, type PlanItem } from './resume.js';
 import { NUDGE, RetryWatch, type RetryOptions } from './retries.js';
 import { costOf, totalTokens, zeroUsage, type Delta, type Ending, type Price, type Message, type Provider, type Tool, type ToolCall, type Usage } from './types.js';
@@ -189,21 +190,21 @@ const MAX_PARALLEL = 4;
 type Res = { text: string; isError?: boolean; ms: number };
 
 /** The permission step: null = go ahead, otherwise the result to give the model instead of running the tool. */
-async function permit(c: ToolCall, tool: Tool | undefined, o: RunOptions, n: number, log: (e: AgentEvent) => void): Promise<Res | null> {
-  if (!o.hooks?.beforeTool) return null;
+async function permit(c: ToolCall, tool: Tool | undefined, o: RunOptions, n: number, log: (e: AgentEvent) => void): Promise<{ block?: Res; grant?: Grant }> {
+  if (!o.hooks?.beforeTool) return {};
   const d = (await o.hooks.beforeTool(c, tool)) ?? { action: 'allow' as const };
-  if (d.action === 'allow') return null;
+  if (d.action === 'allow') return { grant: d.grant };
   if (d.action === 'deny') {
     log({ kind: 'permission', n, tool: c.name, summary: c.name, outcome: 'denied', reason: d.reason });
-    return { text: `refused: ${d.reason}.`, isError: true, ms: 0 };
+    return { block: { text: `refused: ${d.reason}.`, isError: true, ms: 0 } };
   }
   if (!o.ask) {
     log({ kind: 'permission', n, tool: c.name, summary: d.summary, outcome: 'ask-unavailable', reason: d.reason });
-    return { text: `needs the user's approval (${d.reason}), but nobody can be asked in this run: ${d.summary}. Do not retry it. Do the work another way, or say in your final answer that the user needs to run it (or re-run with --allow ${d.kind}).`, isError: true, ms: 0 };
+    return { block: { text: `needs the user's approval (${d.reason}), but nobody can be asked in this run: ${d.summary}. Do not retry it. Do the work another way, or say in your final answer that the user needs to run it (or re-run with --allow ${d.kind}).`, isError: true, ms: 0 } };
   }
   const yes = await o.ask({ kind: d.kind, reason: d.reason, summary: d.summary });
   log({ kind: 'permission', n, tool: c.name, summary: d.summary, outcome: yes ? 'asked-yes' : 'asked-no', reason: d.reason });
-  return yes ? null : { text: `the user declined: ${d.summary}. Do not try it again; work another way or explain what is needed.`, isError: true, ms: 0 };
+  return yes ? { grant: d.grant } : { block: { text: `the user declined: ${d.summary}. Do not try it again; work another way or explain what is needed.`, isError: true, ms: 0 } };
 }
 
 async function runCalls(calls: ToolCall[], byName: Map<string, Tool>, o: RunOptions, cap: number, started: number, n: number, log: (e: AgentEvent) => void): Promise<Res[]> {
@@ -215,22 +216,22 @@ async function runCalls(calls: ToolCall[], byName: Map<string, Tool>, o: RunOpti
     if (j === i) j = i + 1; // not read-only (or unknown): alone
     const group = calls.slice(i, j);
     // questions to the user are asked one at a time, before anything in the group starts
-    const gate: Array<Res | null> = [];
+    const gate: Array<{ block?: Res; grant?: Grant }> = [];
     for (const c of group) gate.push(await permit(c, byName.get(c.name), o, n, log));
-    const res = await Promise.all(group.map((c, k) => gate[k] ?? runTool(c, byName.get(c.name), o, cap, started)));
-    for (const [k, c] of group.entries()) if (!gate[k]) await o.hooks?.afterTool?.(c, res[k]!);
+    const res = await Promise.all(group.map((c, k) => gate[k]!.block ?? runTool(c, byName.get(c.name), o, cap, started, gate[k]!.grant)));
+    for (const [k, c] of group.entries()) if (!gate[k]!.block) await o.hooks?.afterTool?.(c, res[k]!);
     out.push(...res);
     i = j;
   }
   return out;
 }
 
-async function runTool(c: ToolCall, tool: Tool | undefined, o: RunOptions, cap: number, started: number): Promise<{ text: string; isError?: boolean; ms: number }> {
+async function runTool(c: ToolCall, tool: Tool | undefined, o: RunOptions, cap: number, started: number, grant?: Grant): Promise<{ text: string; isError?: boolean; ms: number }> {
   const t0 = Date.now();
   if (!tool) return { text: `unknown tool "${c.name}"`, isError: true, ms: 0 };
   const limit = o.toolTimeoutMs ?? 120_000;
   try {
-    const ctx = { root: o.root, allowOutside: o.allowOutside, signal: o.signal, deadline: o.budget?.maxMs ? started + o.budget.maxMs : undefined };
+    const ctx = { root: o.root, allowOutside: o.allowOutside, signal: o.signal, deadline: o.budget?.maxMs ? started + o.budget.maxMs : undefined, grant };
     const r = tool.selfTimed
       ? await tool.run(c.args, ctx)
       : await Promise.race([

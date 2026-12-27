@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { makeShellTools } from './shell.js';
+import type { Sandbox } from '../sandbox/index.js';
 import type { Tool } from '../core/types.js';
 import { parsePlan, renderPlan, type PlanItem } from '../core/resume.js';
 
@@ -225,4 +226,4 @@ export function todoTool(plan: PlanItem[]): Tool {
   };
 }
 
-export const defaultTools = (notes: string[] = [], o: { guardInstalls?: boolean; plan?: PlanItem[] } = {}): Tool[] => [readTool, writeTool, replaceTool, editTool, findTool, grepTool, ...makeShellTools(o.guardInstalls === true), noteTool(notes), todoTool(o.plan ?? [])];
+export const defaultTools = (notes: string[] = [], o: { guardInstalls?: boolean; plan?: PlanItem[]; sandbox?: Sandbox } = {}): Tool[] => [readTool, writeTool, replaceTool, editTool, findTool, grepTool, ...makeShellTools(o.guardInstalls === true, o.sandbox), noteTool(notes), todoTool(o.plan ?? [])];

@@ -57,6 +57,8 @@ export interface ToolContext {
   signal?: AbortSignal;
   /** Wall-clock time (epoch ms) after which the run is out of time; long-running tools stay inside it. */
   deadline?: number;
+  /** Set by the permission layer when this call was approved to go beyond the default sandbox policy. */
+  grant?: import('../sandbox/spec.js').Grant;
 }
 
 export interface ToolResult {
