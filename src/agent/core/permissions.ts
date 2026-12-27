@@ -14,7 +14,7 @@ export interface Hooks {
 }
 
 /** The kinds of action that ask the user. `--allow <kind>` approves a kind for the whole run. */
-export const KINDS = ['install', 'sudo', 'net', 'publish', 'delete', 'secrets', 'outside'] as const;
+export const KINDS = ['install', 'sudo', 'net', 'publish', 'delete', 'secrets', 'outside', 'mcp'] as const;
 export type Kind = (typeof KINDS)[number];
 
 /** Package registries and git hosts: reachable without asking. */
@@ -73,6 +73,7 @@ export function defaultPolicy(o: PolicyOptions): Hooks {
   return {
     beforeTool(call) {
       const a = call.args;
+      if (call.name === 'tool_call') return need('mcp', 'runs a tool on an MCP server, which can do anything that server allows', `MCP: ${String(a.tool ?? '?')} ${short(JSON.stringify(a.arguments ?? {}), 80)}`);
       if (call.name === 'bash') {
         const cmd = typeof a.command === 'string' ? a.command : '';
         for (const [re, why] of DENY) if (re.test(cmd)) return { action: 'deny', reason: `"${short(cmd, 60)}" ${why}; this is never allowed` };

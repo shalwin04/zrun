@@ -7,6 +7,7 @@ import { openaiProvider } from './providers/openai.js';
 import { jsonlSink, readEvents, type AgentEvent, type Breakdown } from './core/log.js';
 import { runLoop, VERIFY_PROMPT } from './core/loop.js';
 import { discoverSkills, skillRoots, skillsPrompt, skillTool } from './skills.js';
+import { loadMcpConfig, mcpPrompt, mcpTools, startMcp } from './mcp.js';
 import { delegateTool } from './tools/delegate.js';
 import { createSandbox, type SandboxMode } from './sandbox/index.js';
 import { defaultPolicy, parseAllow } from './core/permissions.js';
@@ -33,6 +34,7 @@ export const CODE_HELP = `zrun code: a coding agent loop (API key; no subscripti
   --allow <kinds>               approve kinds of action up front instead of being asked: install, sudo, net, publish, delete, secrets, outside, or all
   --sandbox <off|auto|strict>   confine commands: writes only in the project, credentials hidden, network only to registries and git hosts (default auto: use it where available)
   --allow-net <hosts>           hosts reachable without asking, besides package registries and git hosts (comma list, or all)
+  --no-mcp                      do not start MCP servers from .zrun/mcp.json or .mcp.json
   --no-delegate                 do not offer the read-only helper (delegate tool)
   --no-skills                   do not offer skills from .zrun/skills, .claude/skills (project and home)
   --no-stream                   wait for whole replies instead of streaming them (no live output)
@@ -77,6 +79,7 @@ export interface CodeArgs {
   sandbox: SandboxMode;
   noSkills: boolean;
   noDelegate: boolean;
+  noMcp: boolean;
   allowNet: string[];
   baseline: boolean;
   verify: boolean;
@@ -89,7 +92,7 @@ export interface CodeArgs {
 }
 
 export function parseCodeArgs(argv: string[]): CodeArgs | string {
-  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, allow: [], sandbox: 'auto', noSkills: false, noDelegate: false, allowNet: [], baseline: false, verify: false, noEnv: false, noStream: false, cwd: process.cwd() };
+  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, allow: [], sandbox: 'auto', noSkills: false, noDelegate: false, noMcp: false, allowNet: [], baseline: false, verify: false, noEnv: false, noStream: false, cwd: process.cwd() };
   const num = (v: string | undefined, name: string): number | string => {
     const n = Number(v);
     return v !== undefined && Number.isFinite(n) && n >= 0 ? n : `${name} needs a non-negative number`;
@@ -103,6 +106,10 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
     }
     if (k === '--allow-outside') {
       a.allowOutside = true;
+      continue;
+    }
+    if (k === '--no-mcp') {
+      a.noMcp = true;
       continue;
     }
     if (k === '--no-delegate') {
@@ -413,6 +420,9 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
           midLine = false;
         } else io.err(`\n[connection dropped: ${d.reason}; trying again]\n`);
       };
+  const mcp = a.noMcp ? { clients: [], tools: [], failed: [] } : await startMcp(loadMcpConfig(a.cwd), a.cwd);
+  for (const f of mcp.failed) io.err(`MCP server failed to start: ${f}\n`);
+  if (mcp.clients.length) io.err(`MCP: ${mcp.clients.map((c) => `${c.name} (${c.tools.length} tools)`).join(', ')}\n`);
   const hooks = defaultPolicy({ root: a.cwd, allow: a.allow, hosts: a.allowNet, allowOutside: a.allowOutside });
   const ask = io.ask ?? (process.stdin.isTTY ? ttyAsker(io.err) : undefined);
   const sink = jsonlSink(logFile);
@@ -421,6 +431,7 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
     tools: [
       ...defaultTools(notes, { plan, sandbox: sb.sandbox }),
       ...(skills.length ? [skillTool(skills)] : []),
+      ...(mcp.clients.length ? mcpTools(mcp) : []),
       ...(a.noDelegate ? [] : [delegateTool({ provider, root: a.cwd, hooks, ask, signal: ctl.signal, log: sink, allowOutside: a.allowOutside, extraTools: skills.length ? [skillTool(skills)] : [] })]),
     ],
     hooks,
@@ -429,7 +440,7 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
     plan,
     initial: resumed?.messages,
     resumedFrom: a.resume,
-    system: [SYSTEM_PROMPT, skillsPrompt(skills), a.system].filter(Boolean).join('\n\n'),
+    system: [SYSTEM_PROMPT, skillsPrompt(skills), mcpPrompt(mcp), a.system].filter(Boolean).join('\n\n'),
     task,
     root: a.cwd,
     allowOutside: a.allowOutside,
