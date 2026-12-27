@@ -6,6 +6,8 @@ import { anthropicProvider } from './providers/anthropic.js';
 import { openaiProvider } from './providers/openai.js';
 import { jsonlSink, readEvents, type AgentEvent, type Breakdown } from './core/log.js';
 import { runLoop, VERIFY_PROMPT } from './core/loop.js';
+import { defaultPolicy, parseAllow } from './core/permissions.js';
+import readline from 'node:readline';
 import { stateFromLog, type PlanItem, type ResumeState } from './core/resume.js';
 import { defaultTools } from './tools/index.js';
 import { envBlock, snapshotEnv } from './env.js';
@@ -25,6 +27,8 @@ export const CODE_HELP = `zrun code: a coding agent loop (API key; no subscripti
   --check "<command>"           the contract: the run only counts as passed when this exits 0
   --verify                      before finishing, make the model re-check the task from the outside (one extra round)
   --resume <log|last>           continue a run from its log (add words after it to give the model a new instruction)
+  --allow <kinds>               approve kinds of action up front instead of being asked: install, sudo, net, publish, delete, secrets, outside, or all
+  --allow-net <hosts>           hosts reachable without asking, besides package registries and git hosts (comma list, or all)
   --no-stream                   wait for whole replies instead of streaming them (no live output)
   --no-env                      do not send the environment snapshot (installed tools, project files) with the task
   --baseline                    if --check already fails before the run, it passes when it fails no worse (same failures, nothing new)
@@ -63,6 +67,8 @@ export interface CodeArgs {
   price?: Price;
   maxCost: number;
   allowOutside: boolean;
+  allow: string[];
+  allowNet: string[];
   baseline: boolean;
   verify: boolean;
   noEnv: boolean;
@@ -74,7 +80,7 @@ export interface CodeArgs {
 }
 
 export function parseCodeArgs(argv: string[]): CodeArgs | string {
-  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, baseline: false, verify: false, noEnv: false, noStream: false, cwd: process.cwd() };
+  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, allow: [], allowNet: [], baseline: false, verify: false, noEnv: false, noStream: false, cwd: process.cwd() };
   const num = (v: string | undefined, name: string): number | string => {
     const n = Number(v);
     return v !== undefined && Number.isFinite(n) && n >= 0 ? n : `${name} needs a non-negative number`;
@@ -115,6 +121,13 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
       case '--check': a.check = v; break;
       case '--cwd': a.cwd = path.resolve(v); break;
       case '--log': a.log = path.resolve(v); break;
+      case '--allow': {
+        const p = parseAllow(v);
+        if (typeof p === 'string') return p;
+        a.allow.push(...p.kinds);
+        break;
+      }
+      case '--allow-net': a.allowNet.push(...v.split(',').map((x) => x.trim().toLowerCase()).filter(Boolean)); break;
       case '--resume': a.resume = v; break;
       case '--system': a.system = v.startsWith('@') ? fs.readFileSync(v.slice(1), 'utf8') : v; break;
       case '--price': { const p = parsePrice(v); if (typeof p === 'string') return p; a.price = p; break; }
@@ -253,7 +266,33 @@ export function inspectLog(events: AgentEvent[]): string {
   return out.join('\n') + '\n';
 }
 
-export async function runCode(argv: string[], io: { out: (s: string) => void; err: (s: string) => void } = { out: (s) => process.stdout.write(s), err: (s) => process.stderr.write(s) }, env: NodeJS.ProcessEnv = process.env): Promise<number> {
+type Asker = (q: { kind: string; reason: string; summary: string }) => Promise<boolean>;
+
+/** Ask on the terminal. "a" approves that kind of action for the rest of the run. */
+export function ttyAsker(err: (s: string) => void): Asker {
+  const always = new Set<string>();
+  return (q) =>
+    new Promise((resolve) => {
+      if (always.has(q.kind)) return resolve(true);
+      err(`\n? ${q.summary}\n  ${q.reason}\n  [y]es / [a]lways ${q.kind} this run / [n]o: `);
+      const rl = readline.createInterface({ input: process.stdin, terminal: false });
+      let done = false;
+      const end = (ans: boolean) => {
+        if (done) return;
+        done = true;
+        rl.close();
+        resolve(ans);
+      };
+      rl.once('line', (l) => {
+        const t = l.trim().toLowerCase();
+        if (t === 'a' || t === 'always') always.add(q.kind);
+        end(t === 'y' || t === 'yes' || t === 'a' || t === 'always');
+      });
+      rl.once('close', () => end(false));
+    });
+}
+
+export async function runCode(argv: string[], io: { out: (s: string) => void; err: (s: string) => void; ask?: Asker } = { out: (s) => process.stdout.write(s), err: (s) => process.stderr.write(s) }, env: NodeJS.ProcessEnv = process.env): Promise<number> {
   if (argv.length === 0 || argv[0] === '--help' || argv[0] === '-h') {
     io.out(CODE_HELP);
     return argv.length === 0 ? 2 : 0;
@@ -348,7 +387,9 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
       };
   const r = await runLoop({
     provider,
-    tools: defaultTools(notes, { guardInstalls: !a.allowOutside, plan }),
+    tools: defaultTools(notes, { plan }),
+    hooks: defaultPolicy({ root: a.cwd, allow: a.allow, hosts: a.allowNet, allowOutside: a.allowOutside }),
+    ask: io.ask ?? (process.stdin.isTTY ? ttyAsker(io.err) : undefined),
     notes,
     plan,
     initial: resumed?.messages,

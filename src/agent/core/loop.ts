@@ -1,6 +1,7 @@
 import { capOutput } from './caps.js';
 import { applyContext, estimateTokens, type ContextPolicy, type ReportedUsage } from './context.js';
-import { breakdown, requestHash, type EventSink } from './log.js';
+import { breakdown, requestHash, type AgentEvent, type EventSink } from './log.js';
+import type { Hooks } from './permissions.js';
 import { renderPlan, type PlanItem } from './resume.js';
 import { NUDGE, RetryWatch, type RetryOptions } from './retries.js';
 import { costOf, totalTokens, zeroUsage, type Delta, type Ending, type Price, type Message, type Provider, type Tool, type ToolCall, type Usage } from './types.js';
@@ -51,6 +52,10 @@ export interface RunOptions {
   /** Start from this conversation instead of just the task (resuming a run). */
   initial?: Message[];
   resumedFrom?: string;
+  /** Permission and observation hooks around every tool call. */
+  hooks?: Hooks;
+  /** Asks the user about an action the policy wants approved. Without it, such actions are refused (non-interactive runs). */
+  ask?: (q: { kind: string; reason: string; summary: string }) => Promise<boolean>;
   log?: EventSink;
   signal?: AbortSignal;
   /** Live progress from a streaming provider (reply text, tool names as they appear). */
@@ -166,7 +171,7 @@ async function runLoopInner(o: RunOptions): Promise<RunResult> {
     if (repeats >= (o.stuckLimit ?? 4)) return finish('stuck', `${res.calls[res.calls.length - 1]?.name} repeated ${repeats} times`);
 
     // runs of read-only calls (read, grep, find) go at the same time; anything that changes state runs alone, in the order given
-    const results = await runCalls(res.calls, byName, o, cap, started);
+    const results = await runCalls(res.calls, byName, o, cap, started, n, log);
     let similarStuck = '';
     results.forEach((r, i) => {
       const c = res.calls[i]!;
@@ -181,15 +186,40 @@ async function runLoopInner(o: RunOptions): Promise<RunResult> {
 }
 
 const MAX_PARALLEL = 4;
+type Res = { text: string; isError?: boolean; ms: number };
 
-async function runCalls(calls: ToolCall[], byName: Map<string, Tool>, o: RunOptions, cap: number, started: number): Promise<Array<{ text: string; isError?: boolean; ms: number }>> {
-  const out: Array<{ text: string; isError?: boolean; ms: number }> = [];
+/** The permission step: null = go ahead, otherwise the result to give the model instead of running the tool. */
+async function permit(c: ToolCall, tool: Tool | undefined, o: RunOptions, n: number, log: (e: AgentEvent) => void): Promise<Res | null> {
+  if (!o.hooks?.beforeTool) return null;
+  const d = (await o.hooks.beforeTool(c, tool)) ?? { action: 'allow' as const };
+  if (d.action === 'allow') return null;
+  if (d.action === 'deny') {
+    log({ kind: 'permission', n, tool: c.name, summary: c.name, outcome: 'denied', reason: d.reason });
+    return { text: `refused: ${d.reason}.`, isError: true, ms: 0 };
+  }
+  if (!o.ask) {
+    log({ kind: 'permission', n, tool: c.name, summary: d.summary, outcome: 'ask-unavailable', reason: d.reason });
+    return { text: `needs the user's approval (${d.reason}), but nobody can be asked in this run: ${d.summary}. Do not retry it. Do the work another way, or say in your final answer that the user needs to run it (or re-run with --allow ${d.kind}).`, isError: true, ms: 0 };
+  }
+  const yes = await o.ask({ kind: d.kind, reason: d.reason, summary: d.summary });
+  log({ kind: 'permission', n, tool: c.name, summary: d.summary, outcome: yes ? 'asked-yes' : 'asked-no', reason: d.reason });
+  return yes ? null : { text: `the user declined: ${d.summary}. Do not try it again; work another way or explain what is needed.`, isError: true, ms: 0 };
+}
+
+async function runCalls(calls: ToolCall[], byName: Map<string, Tool>, o: RunOptions, cap: number, started: number, n: number, log: (e: AgentEvent) => void): Promise<Res[]> {
+  const out: Res[] = [];
   let i = 0;
   while (i < calls.length) {
     let j = i;
     while (j < calls.length && j - i < MAX_PARALLEL && byName.get(calls[j]!.name)?.readOnly) j++;
     if (j === i) j = i + 1; // not read-only (or unknown): alone
-    out.push(...(await Promise.all(calls.slice(i, j).map((c) => runTool(c, byName.get(c.name), o, cap, started)))));
+    const group = calls.slice(i, j);
+    // questions to the user are asked one at a time, before anything in the group starts
+    const gate: Array<Res | null> = [];
+    for (const c of group) gate.push(await permit(c, byName.get(c.name), o, n, log));
+    const res = await Promise.all(group.map((c, k) => gate[k] ?? runTool(c, byName.get(c.name), o, cap, started)));
+    for (const [k, c] of group.entries()) if (!gate[k]) await o.hooks?.afterTool?.(c, res[k]!);
+    out.push(...res);
     i = j;
   }
   return out;

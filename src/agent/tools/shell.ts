@@ -12,7 +12,7 @@ const KEEP = 1_000_000;
 const JOB_TAIL = 4000;
 
 /** Commands that change the project's dependencies or leave the project: refused unless the run is inside a throwaway container. */
-const INSTALL_RE = /(^|[;&|\s])(npm|pnpm|yarn|bun)\s+(install|i|add|remove|uninstall|update|upgrade)\b|\bpip3?\s+install\b|\bgem\s+install\b|\bbrew\s+(install|uninstall)\b|\bsudo\b/;
+export const INSTALL_RE = /(^|[;&|\s])(npm|pnpm|yarn|bun)\s+(install|i|add|remove|uninstall|update|upgrade)\b|\bpip3?\s+install\b|\bgem\s+install\b|\bbrew\s+(install|uninstall)\b|\bsudo\b/;
 
 const str = (a: Record<string, unknown>, k: string): string => {
   const v = a[k];

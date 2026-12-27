@@ -13,6 +13,7 @@ src/agent/
     caps.ts      head+tail cap on tool output
     retries.ts   similar-failure detector: nudge, then stop
     (providers/http.ts: retrying POST, abortable backoff, request timeout, SSE reader with idle timeout, stream retry)
+    permissions.ts  hooks (beforeTool/afterTool), default policy: allow / ask / deny, --allow kinds and hosts
     log.ts       JSONL event log (start, request, response, tool, ...) and request hashes
     resume.ts    plan items; rebuild messages, notes and plan from a log (`--resume`)
     replay.ts    scripted and replay providers (tests and deterministic replays)
@@ -61,3 +62,7 @@ Every request, response, tool call, context change, verify round, gate result an
 ## Streaming and cancellation
 
 Providers opt in with `stream: true` (the CLI does unless `--no-stream`). `openai` and `anthropic` read server-sent events and fold them into the same `ProviderResponse` as the non-streaming path, so the loop, the log and replay are unchanged; `onDelta` reports text and tool names for live display. The SSE reader ends a stalled stream after `timeoutMs` without data, and `withStreamRetry` repeats the whole request (not on cancel or a final refusal). One abort signal covers everything: an abort during a request, a retry wait, or a tool ends the run as `aborted`. Commands run in their own process group, so a terminal Ctrl-C never reaches them; `shell.ts` tracks live groups and `killAllChildren()` runs on a second Ctrl-C and at process exit.
+
+## Permissions
+
+Every tool call passes `hooks.beforeTool`. The default policy (`core/permissions.ts`) returns allow, ask (kind, reason, summary) or deny. Asks go to `RunOptions.ask` one at a time before a batch starts; with no asker they become a refusal that tells the model not to retry. Outcomes are logged as `permission` events. The same seam is where file claims (zrun term) and the sandbox will attach.
