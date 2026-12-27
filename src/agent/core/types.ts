@@ -64,6 +64,10 @@ export interface ToolContext {
 export interface ToolResult {
   text: string;
   isError?: boolean;
+  /** Model usage the tool spent itself (a sub-agent); the loop adds it to the run's budget. */
+  usage?: Usage;
+  /** Model calls the tool made (counted toward the call budget). */
+  calls?: number;
 }
 
 export interface Tool extends ToolSpec {

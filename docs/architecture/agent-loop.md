@@ -13,6 +13,7 @@ src/agent/
     caps.ts      head+tail cap on tool output
     retries.ts   similar-failure detector: nudge, then stop
     (providers/http.ts: retrying POST, abortable backoff, request timeout, SSE reader with idle timeout, stream retry)
+    skills.ts    SKILL.md discovery (.zrun/.claude, project then home), prompt list, `skill` tool
     sandbox/     SandboxSpec (versioned JSON contract), seatbelt.ts, bwrap.ts, proxy.ts (host allowlist), index.ts (detect, create)
     permissions.ts  hooks (beforeTool/afterTool), default policy: allow / ask / deny, --allow kinds and hosts
     log.ts       JSONL event log (start, request, response, tool, ...) and request hashes
@@ -22,7 +23,7 @@ src/agent/
     anthropic.ts Messages API with cache marks
     openai.ts    chat completions (also Gemini's OpenAI-compatible endpoint)
     http.ts      POST with retry; a spending-cap 429 is not retried
-  tools/       read, write, replace, edit (hash-checked), find, grep, bash (install guard), job, note
+  tools/       read, write, replace, edit (hash-checked), find, grep, bash, job, note, todo, skill, delegate
   env.ts       environment snapshot sent with the task (tools, versions, project files)
   cli.ts       `zrun code` and `zrun code inspect`: flag parsing, preflight, provider choice
 ```
@@ -71,3 +72,7 @@ Every tool call passes `hooks.beforeTool`. The default policy (`core/permissions
 ## Sandbox
 
 `bash` and background jobs spawn through `sandbox.wrap(command, cwd, grant)`, which returns what to run instead of `bash -c`. The input is a `SandboxSpec` (plain, versioned JSON: backend, cwd, writable paths, denied-read paths, network none/proxy/open), so the confining side can later be a separate binary (the planned Rust helper) without the loop changing. macOS: `sandbox-exec` with a generated profile; network is denied except the local allowlist proxy (`HTTP(S)_PROXY` is set for the child). Linux: `bwrap` with a read-only root, writable project and caches, hidden credential paths, and no network namespace sharing unless the call holds a `grant` (the permission layer returns grants for approved installs, publishes and hosts). Known limits: Linux has no per-host filtering yet (all or nothing per call); non-HTTP protocols such as `ssh` do not go through the proxy; Windows has no backend.
+
+## Sub-agents
+
+`delegate` (tools/delegate.ts) runs `runLoop` in-process with read tools only, its own messages and a fixed helper prompt, the same provider, hooks and asker, and the parent's abort signal and deadline. Its usage and call count are returned in `ToolResult.usage/calls`, which the parent loop adds to its budget. Its events are logged as `sub` events tagged with the helper id. It is `readOnly`, so several run concurrently. No nesting: helpers are not given `delegate`.

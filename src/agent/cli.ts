@@ -6,6 +6,8 @@ import { anthropicProvider } from './providers/anthropic.js';
 import { openaiProvider } from './providers/openai.js';
 import { jsonlSink, readEvents, type AgentEvent, type Breakdown } from './core/log.js';
 import { runLoop, VERIFY_PROMPT } from './core/loop.js';
+import { discoverSkills, skillRoots, skillsPrompt, skillTool } from './skills.js';
+import { delegateTool } from './tools/delegate.js';
 import { createSandbox, type SandboxMode } from './sandbox/index.js';
 import { defaultPolicy, parseAllow } from './core/permissions.js';
 import readline from 'node:readline';
@@ -31,6 +33,8 @@ export const CODE_HELP = `zrun code: a coding agent loop (API key; no subscripti
   --allow <kinds>               approve kinds of action up front instead of being asked: install, sudo, net, publish, delete, secrets, outside, or all
   --sandbox <off|auto|strict>   confine commands: writes only in the project, credentials hidden, network only to registries and git hosts (default auto: use it where available)
   --allow-net <hosts>           hosts reachable without asking, besides package registries and git hosts (comma list, or all)
+  --no-delegate                 do not offer the read-only helper (delegate tool)
+  --no-skills                   do not offer skills from .zrun/skills, .claude/skills (project and home)
   --no-stream                   wait for whole replies instead of streaming them (no live output)
   --no-env                      do not send the environment snapshot (installed tools, project files) with the task
   --baseline                    if --check already fails before the run, it passes when it fails no worse (same failures, nothing new)
@@ -52,7 +56,7 @@ Exit code: 0 passed or done, 1 failed (budget, stuck, gate), 2 usage error.
 export const SYSTEM_PROMPT = `You are a coding agent working in a project directory. Make the requested change with the smallest correct edit.
 Work like this: look before you edit (find, grep, read), change files with replace (exact old text to new text), or write for a new file, then run the project's tests or checks with bash. If a check fails, read the failure and fix the cause; do not weaken or delete tests to make them pass.
 Do not create files with shell heredocs: use write. Prefer testing code that already exists; add new source code only if the task needs it, and do not edit package.json, lockfiles or config to make a check pass.
-Keep tool output small: narrow greps, pipe long command output through head or tail. Read a whole file in one call when it is under about 300 lines instead of many small ranges. When you need several independent reads, greps or finds, issue them together in one response instead of one at a time. For a task with several steps keep a short plan with the todo tool and update it as you go. Save decisions you will need later with the note tool.
+Keep tool output small: narrow greps, pipe long command output through head or tail. Read a whole file in one call when it is under about 300 lines instead of many small ranges. When you need several independent reads, greps or finds, issue them together in one response instead of one at a time. For a task with several steps keep a short plan with the todo tool and update it as you go. When you need to understand how something works across many files, use the delegate tool to have a read-only helper investigate and report, instead of reading everything yourself. Save decisions you will need later with the note tool.
 Commands stop after two minutes by default. For installs, builds or long test runs pass timeout_seconds, or start them with background:true and check on them with the job tool; do not poll with sleep loops.
 When the work is done, stop calling tools and say what you changed in one or two sentences.`;
 
@@ -71,6 +75,8 @@ export interface CodeArgs {
   allowOutside: boolean;
   allow: string[];
   sandbox: SandboxMode;
+  noSkills: boolean;
+  noDelegate: boolean;
   allowNet: string[];
   baseline: boolean;
   verify: boolean;
@@ -83,7 +89,7 @@ export interface CodeArgs {
 }
 
 export function parseCodeArgs(argv: string[]): CodeArgs | string {
-  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, allow: [], sandbox: 'auto', allowNet: [], baseline: false, verify: false, noEnv: false, noStream: false, cwd: process.cwd() };
+  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, allow: [], sandbox: 'auto', noSkills: false, noDelegate: false, allowNet: [], baseline: false, verify: false, noEnv: false, noStream: false, cwd: process.cwd() };
   const num = (v: string | undefined, name: string): number | string => {
     const n = Number(v);
     return v !== undefined && Number.isFinite(n) && n >= 0 ? n : `${name} needs a non-negative number`;
@@ -97,6 +103,14 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
     }
     if (k === '--allow-outside') {
       a.allowOutside = true;
+      continue;
+    }
+    if (k === '--no-delegate') {
+      a.noDelegate = true;
+      continue;
+    }
+    if (k === '--no-skills') {
+      a.noSkills = true;
       continue;
     }
     if (k === '--no-stream') {
@@ -263,7 +277,9 @@ export function inspectLog(events: AgentEvent[]): string {
       const u = e.response.usage;
       out.push(`#${e.n} model: ${e.response.calls.length ? e.response.calls.map((c) => `${c.name}(${short(JSON.stringify(c.args), 70)})`).join(', ') : `text: ${short(e.response.text ?? '', 100)}`}  [in ${u.input} out ${u.output} cached ${u.cacheRead}]`);
     } else if (e.kind === 'tool') out.push(`   -> ${e.isError ? 'ERROR ' : ''}${short(e.text, 110)} (${e.ms}ms)`);
-    else if (e.kind === 'context') out.push(`   context trimmed (stage ${e.stage})`);
+    else if (e.kind === 'sub') {
+      if (e.event.kind === 'end') out.push(`   [helper ${e.agent}: ${e.event.ending}, ${e.event.calls} calls]`);
+    } else if (e.kind === 'context') out.push(`   context trimmed (stage ${e.stage})`);
     else if (e.kind === 'gate') out.push(`   contract ${e.ok ? 'passed' : 'FAILED: ' + short(e.text ?? '', 140)}`);
     else if (e.kind === 'end') out.push(`END ${e.ending}${e.reason ? ` (${e.reason})` : ''}`);
   }
@@ -368,6 +384,7 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
     return 2;
   }
   if (!a.allowOutside) io.err(`${sb.note}\n`);
+  const skills = a.noSkills ? [] : discoverSkills(skillRoots(a.cwd));
   const notes: string[] = resumed ? [...resumed.notes] : [];
   const plan: PlanItem[] = resumed ? [...resumed.plan] : [];
   const t0 = Date.now();
@@ -396,16 +413,23 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
           midLine = false;
         } else io.err(`\n[connection dropped: ${d.reason}; trying again]\n`);
       };
+  const hooks = defaultPolicy({ root: a.cwd, allow: a.allow, hosts: a.allowNet, allowOutside: a.allowOutside });
+  const ask = io.ask ?? (process.stdin.isTTY ? ttyAsker(io.err) : undefined);
+  const sink = jsonlSink(logFile);
   const r = await runLoop({
     provider,
-    tools: defaultTools(notes, { plan, sandbox: sb.sandbox }),
-    hooks: defaultPolicy({ root: a.cwd, allow: a.allow, hosts: a.allowNet, allowOutside: a.allowOutside }),
-    ask: io.ask ?? (process.stdin.isTTY ? ttyAsker(io.err) : undefined),
+    tools: [
+      ...defaultTools(notes, { plan, sandbox: sb.sandbox }),
+      ...(skills.length ? [skillTool(skills)] : []),
+      ...(a.noDelegate ? [] : [delegateTool({ provider, root: a.cwd, hooks, ask, signal: ctl.signal, log: sink, allowOutside: a.allowOutside, extraTools: skills.length ? [skillTool(skills)] : [] })]),
+    ],
+    hooks,
+    ask,
     notes,
     plan,
     initial: resumed?.messages,
     resumedFrom: a.resume,
-    system: a.system ? `${SYSTEM_PROMPT}\n\n${a.system}` : SYSTEM_PROMPT,
+    system: [SYSTEM_PROMPT, skillsPrompt(skills), a.system].filter(Boolean).join('\n\n'),
     task,
     root: a.cwd,
     allowOutside: a.allowOutside,
@@ -414,7 +438,7 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
     price: a.price,
     context: a.context ? { softTokens: a.context, keepRecent: 12 } : undefined,
     gate: a.check ? contractGate(a.check, a.cwd, a.baseline ? baselineRun : undefined) : undefined,
-    log: jsonlSink(logFile),
+    log: sink,
     signal: ctl.signal,
     onDelta,
   });

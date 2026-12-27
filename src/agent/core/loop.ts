@@ -175,6 +175,13 @@ async function runLoopInner(o: RunOptions): Promise<RunResult> {
     const results = await runCalls(res.calls, byName, o, cap, started, n, log);
     let similarStuck = '';
     results.forEach((r, i) => {
+      if (r.usage) {
+        usage.input += r.usage.input;
+        usage.output += r.usage.output;
+        usage.cacheRead += r.usage.cacheRead;
+        usage.cacheWrite += r.usage.cacheWrite;
+      }
+      calls += r.calls ?? 0;
       const c = res.calls[i]!;
       const w = watch?.observe(c, r.isError);
       if (w?.verdict === 'nudge') r.text += NUDGE(w.count);
@@ -187,7 +194,7 @@ async function runLoopInner(o: RunOptions): Promise<RunResult> {
 }
 
 const MAX_PARALLEL = 4;
-type Res = { text: string; isError?: boolean; ms: number };
+type Res = { text: string; isError?: boolean; ms: number; usage?: Usage; calls?: number };
 
 /** The permission step: null = go ahead, otherwise the result to give the model instead of running the tool. */
 async function permit(c: ToolCall, tool: Tool | undefined, o: RunOptions, n: number, log: (e: AgentEvent) => void): Promise<{ block?: Res; grant?: Grant }> {
@@ -226,7 +233,7 @@ async function runCalls(calls: ToolCall[], byName: Map<string, Tool>, o: RunOpti
   return out;
 }
 
-async function runTool(c: ToolCall, tool: Tool | undefined, o: RunOptions, cap: number, started: number, grant?: Grant): Promise<{ text: string; isError?: boolean; ms: number }> {
+async function runTool(c: ToolCall, tool: Tool | undefined, o: RunOptions, cap: number, started: number, grant?: Grant): Promise<Res> {
   const t0 = Date.now();
   if (!tool) return { text: `unknown tool "${c.name}"`, isError: true, ms: 0 };
   const limit = o.toolTimeoutMs ?? 120_000;
@@ -238,7 +245,7 @@ async function runTool(c: ToolCall, tool: Tool | undefined, o: RunOptions, cap: 
           tool.run(c.args, ctx),
           new Promise<never>((_, rej) => setTimeout(() => rej(new Error(`tool timed out after ${limit} ms`)), limit).unref()),
         ]);
-    return { text: capOutput(r.text, cap), isError: r.isError, ms: Date.now() - t0 };
+    return { text: capOutput(r.text, cap), isError: r.isError, ms: Date.now() - t0, usage: r.usage, calls: r.calls };
   } catch (e) {
     return { text: e instanceof Error ? e.message : String(e), isError: true, ms: Date.now() - t0 };
   }

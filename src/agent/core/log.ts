@@ -10,6 +10,7 @@ export type AgentEvent =
   | { kind: 'tool'; n: number; call: ToolCall; text: string; isError?: boolean; ms: number }
   | { kind: 'context'; n: number; stage: 1 | 2 | 3; messages: number }
   | { kind: 'permission'; n: number; tool: string; summary: string; outcome: 'allowed' | 'denied' | 'asked-yes' | 'asked-no' | 'ask-unavailable'; reason?: string }
+  | { kind: 'sub'; n: number; agent: string; event: AgentEvent }
   | { kind: 'verify'; n: number }
   | { kind: 'gate'; n: number; ok: boolean; text?: string }
   | { kind: 'end'; ending: Ending; usage: Usage; calls: number; reason?: string };
