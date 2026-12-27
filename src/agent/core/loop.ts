@@ -53,6 +53,8 @@ export interface RunOptions {
   /** Start from this conversation instead of just the task (resuming a run). */
   initial?: Message[];
   resumedFrom?: string;
+  /** New instructions from outside (a wrapper, a person) since the last call: delivered as user messages before the next model call, and they keep a finished run going. */
+  inbox?: () => string[];
   /** Permission and observation hooks around every tool call. */
   hooks?: Hooks;
   /** Asks the user about an action the policy wants approved. Without it, such actions are refused (non-interactive runs). */
@@ -117,6 +119,7 @@ async function runLoopInner(o: RunOptions): Promise<RunResult> {
     if (b?.maxCost && o.price && costOf(usage, o.price) >= b.maxCost) return finish('budget-out', `$${costOf(usage, o.price).toFixed(2)} spent`);
     if (b?.maxMs && Date.now() - started >= b.maxMs) return finish('budget-out', 'time limit');
 
+    for (const t of o.inbox?.() ?? []) messages.push({ role: 'user', text: t });
     let sent = messages;
     if (o.context) {
       const c = applyContext(messages, o.context, [...(o.notes ?? []), ...renderPlan(o.plan ?? [])], reported);
@@ -148,6 +151,11 @@ async function runLoopInner(o: RunOptions): Promise<RunResult> {
     messages.push({ role: 'assistant', text: res.text, calls: res.calls.length ? res.calls : undefined });
 
     if (res.calls.length === 0) {
+      const extra = o.inbox?.() ?? [];
+      if (extra.length) {
+        for (const t of extra) messages.push({ role: 'user', text: t });
+        continue;
+      }
       if (o.verify && !verified) {
         verified = true;
         log({ kind: 'verify', n });

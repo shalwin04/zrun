@@ -15,6 +15,7 @@ zrun code "fix the failing parser test" --model <model> --check "npm test"
 - **The contract decides when it is done.** With `--check "<command>"`, the run only counts as passed when the command exits 0. If the model says it is finished but the check fails, the failure is sent back and the run continues, up to a limit.
 - **Budgets are hard stops.** `--max-calls`, `--max-tokens` and `--max-minutes` end the run with a clear reason instead of burning money.
 - **Parallel reads.** When the model asks for several reads, greps or finds in one response they run at the same time (up to four); anything that changes files or runs a command goes one at a time, in order. The prompt tells the model to batch independent lookups.
+- **Machine mode.** `zrun code --json` writes JSON lines on stdout (text, tool calls, token usage, permission questions, the end) and reads answers and new instructions as JSON lines on stdin, so a GUI, terminal multiplexer, editor or script can drive it. Questions the wrapper cannot answer (stdin closed) count as no. The full schema is in the architecture docs (`code-protocol.md`).
 - **MCP tools without the prompt bloat.** Servers listed in `.zrun/mcp.json` or `.mcp.json` (`{"mcpServers": {"name": {"command", "args", "env"}}}`, stdio) are started with the run. Their tools are not put in the prompt: the model has two tools, `tool_search` (find a tool by what it does, returns the schema) and `tool_call` (run it), so fifty tools cost the same as none. Each MCP call asks first (`--allow mcp` approves them for the run). A server that fails to start is reported and skipped. `--no-mcp` turns this off.
 - **Skills.** Short guides in `.zrun/skills/<name>/SKILL.md` (also `.claude/skills`, in the project and your home folder) are offered by name and one-line description; the model loads the full instructions with the `skill` tool only when the task matches, and can read files bundled with the skill. `--no-skills` turns this off.
 - **Read-only helpers.** The model can hand a question to a helper (`delegate`) that can only read (`find`, `grep`, `read`). The helper runs its own short conversation, so the files it opens never fill the main one: only a short answer comes back. Several helpers can run at once, their model calls count against the same budget, and helpers do not start helpers. `--no-delegate` turns it off.
@@ -50,6 +51,7 @@ Keys come from the environment only: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEM
 | `--price` | dollars per million tokens, `in,out[,cacheRead[,cacheWrite]]`; shows the run's cost |
 | `--max-cost` | stop when the spend reaches this many dollars (needs `--price`) |
 | `--allow-outside` | file tools may touch any path; only for throwaway containers such as benchmark sandboxes |
+| `--json` | machine mode: JSON lines out on stdout, answers in on stdin |
 | `--no-mcp` | do not start MCP servers |
 | `--no-skills` | do not offer skills |
 | `--no-delegate` | do not offer the read-only helper |

@@ -9,6 +9,7 @@ import { runLoop, VERIFY_PROMPT } from './core/loop.js';
 import { discoverSkills, skillRoots, skillsPrompt, skillTool } from './skills.js';
 import { loadMcpConfig, mcpPrompt, mcpTools, startMcp } from './mcp.js';
 import { delegateTool } from './tools/delegate.js';
+import { createJsonIo, PROTOCOL_VERSION, type JsonIo } from './jsonio.js';
 import { createSandbox, type SandboxMode } from './sandbox/index.js';
 import { defaultPolicy, parseAllow } from './core/permissions.js';
 import readline from 'node:readline';
@@ -34,6 +35,7 @@ export const CODE_HELP = `zrun code: a coding agent loop (API key; no subscripti
   --allow <kinds>               approve kinds of action up front instead of being asked: install, sudo, net, publish, delete, secrets, outside, or all
   --sandbox <off|auto|strict>   confine commands: writes only in the project, credentials hidden, network only to registries and git hosts (default auto: use it where available)
   --allow-net <hosts>           hosts reachable without asking, besides package registries and git hosts (comma list, or all)
+  --json                        machine mode: events as JSON lines on stdout, answers and new instructions as JSON lines on stdin (see docs)
   --no-mcp                      do not start MCP servers from .zrun/mcp.json or .mcp.json
   --no-delegate                 do not offer the read-only helper (delegate tool)
   --no-skills                   do not offer skills from .zrun/skills, .claude/skills (project and home)
@@ -80,6 +82,7 @@ export interface CodeArgs {
   noSkills: boolean;
   noDelegate: boolean;
   noMcp: boolean;
+  json: boolean;
   allowNet: string[];
   baseline: boolean;
   verify: boolean;
@@ -92,7 +95,7 @@ export interface CodeArgs {
 }
 
 export function parseCodeArgs(argv: string[]): CodeArgs | string {
-  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, allow: [], sandbox: 'auto', noSkills: false, noDelegate: false, noMcp: false, allowNet: [], baseline: false, verify: false, noEnv: false, noStream: false, cwd: process.cwd() };
+  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, allow: [], sandbox: 'auto', noSkills: false, noDelegate: false, noMcp: false, json: false, allowNet: [], baseline: false, verify: false, noEnv: false, noStream: false, cwd: process.cwd() };
   const num = (v: string | undefined, name: string): number | string => {
     const n = Number(v);
     return v !== undefined && Number.isFinite(n) && n >= 0 ? n : `${name} needs a non-negative number`;
@@ -106,6 +109,10 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
     }
     if (k === '--allow-outside') {
       a.allowOutside = true;
+      continue;
+    }
+    if (k === '--json') {
+      a.json = true;
       continue;
     }
     if (k === '--no-mcp') {
@@ -319,7 +326,8 @@ export function ttyAsker(err: (s: string) => void): Asker {
     });
 }
 
-export async function runCode(argv: string[], io: { out: (s: string) => void; err: (s: string) => void; ask?: Asker } = { out: (s) => process.stdout.write(s), err: (s) => process.stderr.write(s) }, env: NodeJS.ProcessEnv = process.env): Promise<number> {
+export async function runCode(argv: string[], io0: { out: (s: string) => void; err: (s: string) => void; ask?: Asker; input?: import('node:stream').Readable } = { out: (s) => process.stdout.write(s), err: (s) => process.stderr.write(s) }, env: NodeJS.ProcessEnv = process.env): Promise<number> {
+  let io = io0;
   if (argv.length === 0 || argv[0] === '--help' || argv[0] === '-h') {
     io.out(CODE_HELP);
     return argv.length === 0 ? 2 : 0;
@@ -348,6 +356,15 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
   if (!fs.existsSync(a.cwd)) {
     io.err(`zrun code: ${a.cwd} does not exist\n`);
     return 2;
+  }
+  const ctl = new AbortController();
+  let jio: JsonIo | undefined;
+  if (a.json) {
+    // machine mode: nothing for people on stdout/stderr; every note becomes an event
+    jio = createJsonIo(io0.out, io0.input ?? process.stdin, () => ctl.abort());
+    const j = jio;
+    io = { out: () => {}, err: (s) => s.trim() && j.emit({ type: 'note', text: s.trim() }), ask: j.ask };
+    j.emit({ type: 'hello', protocol: 'zrun-code', v: PROTOCOL_VERSION, provider: provider.name, cwd: a.cwd });
   }
   const logFile = a.log ?? path.join(dataDir(), 'code-runs', `${new Date().toISOString().replace(/[:.]/g, '-')}.jsonl`);
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
@@ -395,7 +412,6 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
   const notes: string[] = resumed ? [...resumed.notes] : [];
   const plan: PlanItem[] = resumed ? [...resumed.plan] : [];
   const t0 = Date.now();
-  const ctl = new AbortController();
   // first Ctrl-C stops cleanly (running commands are killed, the receipt prints); a second one quits at once
   let presses = 0;
   const onSigint = () => {
@@ -409,7 +425,9 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
   };
   process.on('SIGINT', onSigint);
   let midLine = false;
-  const onDelta = a.noStream
+  const onDelta = jio
+    ? (d: Delta) => (d.kind === 'text' ? jio!.emit({ type: 'text', text: d.text }) : d.kind === 'call' ? jio!.emit({ type: 'tool_start', name: d.name }) : jio!.emit({ type: 'note', text: `connection dropped: ${d.reason}; trying again` }))
+    : a.noStream
     ? undefined
     : (d: Delta) => {
         if (d.kind === 'text') {
@@ -425,7 +443,8 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
   if (mcp.clients.length) io.err(`MCP: ${mcp.clients.map((c) => `${c.name} (${c.tools.length} tools)`).join(', ')}\n`);
   const hooks = defaultPolicy({ root: a.cwd, allow: a.allow, hosts: a.allowNet, allowOutside: a.allowOutside });
   const ask = io.ask ?? (process.stdin.isTTY ? ttyAsker(io.err) : undefined);
-  const sink = jsonlSink(logFile);
+  const fileSink = jsonlSink(logFile);
+  const sink = jio ? (e: AgentEvent) => { fileSink(e); jio!.fromLog(e); } : fileSink;
   const r = await runLoop({
     provider,
     tools: [
@@ -450,11 +469,17 @@ export async function runCode(argv: string[], io: { out: (s: string) => void; er
     context: a.context ? { softTokens: a.context, keepRecent: 12 } : undefined,
     gate: a.check ? contractGate(a.check, a.cwd, a.baseline ? baselineRun : undefined) : undefined,
     log: sink,
+    inbox: jio?.inbox,
     signal: ctl.signal,
     onDelta,
   });
   process.off('SIGINT', onSigint);
   sb.sandbox?.close();
+  if (jio) {
+    jio.emit({ type: 'end', ending: r.ending, reason: r.reason, calls: r.calls, usage: r.usage, seconds: Math.round((Date.now() - t0) / 1000), ...(a.price ? { cost: costOf(r.usage, a.price) } : {}), log: logFile });
+    jio.close();
+    return r.ending === 'passed' || r.ending === 'done' ? 0 : r.ending === 'aborted' ? 130 : 1;
+  }
   if (midLine) io.err('\n');
   const last = [...r.messages].reverse().find((m) => m.role === 'assistant' && m.text);
   if (last && last.role === 'assistant' && last.text) io.out(`${last.text}\n`);
