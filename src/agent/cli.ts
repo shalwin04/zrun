@@ -458,7 +458,21 @@ export async function runCode(argv: string[], io0: { out: (s: string) => void; e
     io.err(`joined zrun as ${zs.label}\n`);
   }
   const hooks = chainHooks(zs && !('error' in zs) ? zs.hooks : undefined, defaultPolicy({ root: a.cwd, allow: a.allow, hosts: a.allowNet, allowOutside: a.allowOutside }));
-  const ask = io.ask ?? (process.stdin.isTTY ? ttyAsker(io.err) : undefined);
+  const baseAsk = io.ask ?? (process.stdin.isTTY ? ttyAsker(io.err) : undefined);
+  // under zrun the board shows the question while it waits
+  const ask: typeof baseAsk = baseAsk && zs && !('error' in zs)
+    ? async (q) => {
+        await zs.asking(`${q.kind}: ${q.summary}`.slice(0, 200));
+        try {
+          return await baseAsk(q);
+        } finally {
+          await zs.answered();
+        }
+      }
+    : baseAsk;
+  // the daemon records the task as this turn's prompt (checkpoint, board row, others are told) and says what the other agents are doing
+  const teamContext = zs && !('error' in zs) ? await zs.start(a.task) : '';
+  if (teamContext) task = `${task}\n\n${teamContext}`;
   const fileSink = jsonlSink(logFile);
   const sink = jio ? (e: AgentEvent) => { fileSink(e); jio!.fromLog(e); } : fileSink;
   const r = await runLoop({

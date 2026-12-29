@@ -116,9 +116,11 @@ async function main(argv: string[]): Promise<number> {
         args = args.slice(1);
       }
       if (!args[0]) {
-        process.stderr.write('usage: zrun run [--role builder|reviewer|tester] [--workspace[=name]] <claude|codex> [args]\n');
+        process.stderr.write('usage: zrun run [--role builder|reviewer|tester] [--workspace[=name]] <claude|codex|code> [args]\n');
         return 1;
       }
+      // zrun code gets a workspace of its own unless workspaces are off or the caller chose one
+      if (args[0] === 'code' && role === 'builder' && workspace === undefined && loadConfig(cwd).workspace.mode !== 'never') workspace = '';
       if (workspace !== undefined && role === 'builder') {
         const main = projectRoot(cwd);
         if (mainRepoOf(worktreeRoot(cwd)) === worktreeRoot(cwd)) {
@@ -136,6 +138,15 @@ async function main(argv: string[]): Promise<number> {
             process.stderr.write(`zrun: no workspace, working in the shared tree: ${e instanceof Error ? e.message : String(e)}\n`);
           }
         }
+      }
+      if (args[0] === 'code') {
+        // our own loop, in this pane: it joins the daemon like any agent (claims, notes, board row, checks and review after the turn)
+        if (role !== 'builder') {
+          process.stderr.write('zrun: zrun code runs as a builder only\n');
+          return 1;
+        }
+        const rest = args.slice(1);
+        return runCode(rest.includes('--zrun') ? rest : ['--zrun', ...rest]);
       }
       await firstRunSetup(process.cwd());
       return followOffer(await runAgent(args[0], args.slice(1), { role }), process.cwd());

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **`zrun run code "<task>"`.** Starts `zrun code` as a builder in a workspace of its own and joins the session. The daemon records the task as the turn, takes the checkpoint, tells the other agents, and runs checks, tests and review after the turn; a permission question shows on the board ("asks: ...") while you decide.
+
 ## 0.4.0
 
 `zrun code` grows from a loop into a governed agent: it streams, resumes, asks before risky actions, runs inside a sandbox, can be driven by other programs, and joins a zrun session so it shares claims with other agents. A first version of a local app, `zrun ui`, is included. Still 0.x: commands, config keys and file formats can change. Much of this has been tested with scripted providers and the real zrun daemon, but not yet widely with live models (see Known limits).
@@ -15,6 +19,7 @@
 - **Joins zrun.** `--zrun` registers the run with the zrun daemon: edits are checked against claims (the holder is named when refused), reads and edits are recorded, notes arrive between tool calls, and the turn ends cleanly. The board rows and workspace launch for zrun code are not built yet.
 - **`zrun ui` (first cut).** A local web app on 127.0.0.1 with projects, workspaces and run threads, permission questions, per-file diffs, and commit, push and pull request buttons. It never pushes unless you press the button. The single-file binary does not include the app yet.
 - Docs: new `zrun code` and app pages; protocol and loop architecture notes.
+- Fix: the environment snapshot works on macOS (it used GNU `timeout`).
 
 Known limits: not yet measured against a benchmark; live-model coverage is thin; the macOS sandbox profile and the web UI are unproven on real machines; the app shows `zrun code` runs only.
 

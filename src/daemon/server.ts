@@ -665,6 +665,9 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
         s.limitHit = true;
         logEvent(s.projectId, { kind: 'limit', label: sessionLabel(s) });
       }
+      if (p.kind === 'asking') s.asking = short(str(p, 'text', false) || 'a question', 200);
+      if (p.kind === 'answered') s.asking = undefined;
+      s.waiting = !!s.asking;
       return { ok: true };
     },
     offer_check: (s) => ({ offer: evaluateOffer(s, sessionLabel(s), store.getState(s.projectId), Date.now()) }),
@@ -1144,6 +1147,7 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
           phase: s.phase === 'idle' ? 'idle' : 'working',
           task: s.task ?? '',
           waiting: !!s.waiting,
+          asking: s.asking,
           limit: !!s.limitHit,
           turn: s.turnCount ?? 0,
           maxTurns: h.maxTurns,
