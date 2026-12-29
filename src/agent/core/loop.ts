@@ -234,7 +234,11 @@ async function runCalls(calls: ToolCall[], byName: Map<string, Tool>, o: RunOpti
     const gate: Array<{ block?: Res; grant?: Grant }> = [];
     for (const c of group) gate.push(await permit(c, byName.get(c.name), o, n, log));
     const res = await Promise.all(group.map((c, k) => gate[k]!.block ?? runTool(c, byName.get(c.name), o, cap, started, gate[k]!.grant)));
-    for (const [k, c] of group.entries()) if (!gate[k]!.block) await o.hooks?.afterTool?.(c, res[k]!);
+    for (const [k, c] of group.entries()) {
+      if (gate[k]!.block) continue;
+      const extra = await o.hooks?.afterTool?.(c, res[k]!);
+      if (extra && extra.append) res[k]!.text += `\n${extra.append}`;
+    }
     out.push(...res);
     i = j;
   }

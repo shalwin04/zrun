@@ -13,6 +13,7 @@ src/agent/
     caps.ts      head+tail cap on tool output
     retries.ts   similar-failure detector: nudge, then stop
     (providers/http.ts: retrying POST, abortable backoff, request timeout, SSE reader with idle timeout, stream retry)
+    zrun.ts      the only file that touches zrun term (daemon): register, check_edit, record_*, inbox, turn_end, as hooks; chainHooks composes it with the permission policy
     mcp.ts       stdio MCP client, config loading, tool_search/tool_call (definitions never enter the prompt)
     skills.ts    SKILL.md discovery (.zrun/.claude, project then home), prompt list, `skill` tool
     sandbox/     SandboxSpec (versioned JSON contract), seatbelt.ts, bwrap.ts, proxy.ts (host allowlist), index.ts (detect, create)

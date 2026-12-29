@@ -10,7 +10,8 @@ export interface Hooks {
   /** Called before every tool call. Returning nothing means allow. */
   beforeTool?(call: ToolCall, tool: Tool | undefined): Decision | void | Promise<Decision | void>;
   /** Called after a tool call has run. */
-  afterTool?(call: ToolCall, result: { text: string; isError?: boolean }): void | Promise<void>;
+  /** Called after a tool call has run. May return text to append to the result (for example updates from other agents). */
+  afterTool?(call: ToolCall, result: { text: string; isError?: boolean }): void | { append?: string } | Promise<void | { append?: string }>;
 }
 
 /** The kinds of action that ask the user. `--allow <kind>` approves a kind for the whole run. */
@@ -110,4 +111,28 @@ export function parseAllow(v: string): { kinds: string[]; hosts: string[] } | st
     kinds.push(k);
   }
   return { kinds, hosts: [] };
+}
+
+/** Run several hook sets in order: the first one that does not allow decides; grants from allowing sets are merged; afterTool texts are joined. */
+export function chainHooks(...sets: Array<Hooks | undefined>): Hooks {
+  const list = sets.filter((x): x is Hooks => !!x);
+  return {
+    async beforeTool(call, tool) {
+      let grant: Grant | undefined;
+      for (const h of list) {
+        const d = (await h.beforeTool?.(call, tool)) ?? { action: 'allow' as const };
+        if (d.action !== 'allow') return d;
+        if (d.grant) grant = { open: grant?.open || d.grant.open, hosts: [...(grant?.hosts ?? []), ...(d.grant.hosts ?? [])] };
+      }
+      return { action: 'allow', grant };
+    },
+    async afterTool(call, result) {
+      const parts: string[] = [];
+      for (const h of list) {
+        const r = await h.afterTool?.(call, result);
+        if (r && r.append) parts.push(r.append);
+      }
+      return parts.length ? { append: parts.join('\n') } : undefined;
+    },
+  };
 }

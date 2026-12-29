@@ -1,0 +1,69 @@
+import path from 'node:path';
+import { call, ensureDaemon } from '../daemon/client.js';
+import type { Hooks } from './core/permissions.js';
+import type { ToolCall } from './core/types.js';
+
+/**
+ * The only place zrun code touches zrun term's coordination (the daemon: sessions, file claims, notes between agents).
+ * Everything goes through hooks, so the loop itself stays standalone. Every failure here fails open: coordination must never
+ * break the agent.
+ */
+export interface ZrunSession {
+  hooks: Hooks;
+  token: string;
+  label: string;
+  /** Release claims and tell the others the turn is over. */
+  end(): Promise<void>;
+}
+
+const EDITS = new Set(['write', 'replace', 'edit']);
+const pathOf = (cwd: string, c: ToolCall): string | undefined => (typeof c.args.path === 'string' && c.args.path ? path.resolve(cwd, c.args.path) : undefined);
+
+export async function joinZrun(cwd: string, o: { agent?: string; socket?: string } = {}): Promise<ZrunSession | { error: string }> {
+  const opts = (token?: string) => ({ token, socket: o.socket });
+  let token: string;
+  let label: string;
+  try {
+    if (!o.socket) await ensureDaemon();
+    const reg = await call<{ token: string; label: string }>('register', { agent: o.agent ?? 'zrun-code', cwd, role: 'builder' }, opts());
+    token = reg.token;
+    label = reg.label;
+  } catch (e) {
+    return { error: `could not join zrun: ${e instanceof Error ? e.message : String(e)}` };
+  }
+  const safe = async <T>(f: () => Promise<T>): Promise<T | undefined> => {
+    try {
+      return await f();
+    } catch {
+      return undefined;
+    }
+  };
+  const hooks: Hooks = {
+    async beforeTool(c) {
+      const p = EDITS.has(c.name) ? pathOf(cwd, c) : undefined;
+      if (p) {
+        const r = await safe(() => call<{ allow: boolean; reason?: string }>('check_edit', { path: p }, opts(token)));
+        if (r && !r.allow) return { action: 'deny', reason: r.reason ?? 'another agent is editing this file right now. Work on something else, or wait and try again later' };
+      }
+      if (c.name === 'bash') {
+        const r = await safe(() => call<{ allow?: boolean; reason?: string }>('shell_start', { command: String(c.args.command ?? '') }, opts(token)));
+        if (r && r.allow === false) return { action: 'deny', reason: r.reason ?? 'this command is not allowed right now' };
+      }
+      return { action: 'allow' };
+    },
+    async afterTool(c, result) {
+      if (c.name === 'bash') await safe(() => call('shell_end', {}, opts(token)));
+      else if (c.name === 'read' && !result.isError) {
+        const p = pathOf(cwd, c);
+        if (p) await safe(() => call('record_read', { path: p }, opts(token)));
+      } else if (EDITS.has(c.name) && !result.isError) {
+        const p = pathOf(cwd, c);
+        if (p) await safe(() => call('record_edit', { path: p }, opts(token)));
+      }
+      // what the other agents did or said since the last call, as Claude Code agents get it
+      const inbox = await safe(() => call<{ text: string }>('inbox', {}, opts(token)));
+      return inbox?.text ? { append: `[zrun] ${inbox.text}` } : undefined;
+    },
+  };
+  return { hooks, token, label, end: async () => void (await safe(() => call('turn_end', {}, opts(token)))) };
+}
