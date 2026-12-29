@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.0
+
+`zrun code` grows from a loop into a governed agent: it streams, resumes, asks before risky actions, runs inside a sandbox, can be driven by other programs, and joins a zrun session so it shares claims with other agents. A first version of a local app, `zrun ui`, is included. Still 0.x: commands, config keys and file formats can change. Much of this has been tested with scripted providers and the real zrun daemon, but not yet widely with live models (see Known limits).
+
+- **Streaming and cancel.** Replies stream for OpenAI-compatible endpoints (including Gemini) and Anthropic; `--no-stream` turns it off. Request timeouts, abortable retry backoff, one Ctrl-C stops cleanly, a second quits at once, and child processes are killed.
+- **Long runs.** Context is sized from the provider's reported prompt tokens; old tool output is stubbed, then old calls become one text line, then a ledger keeps the facts. `zrun code inspect --tokens` shows where tokens went.
+- **Faster, steadier tool use.** Independent read-only calls run in parallel (up to 4); `write` and `replace` tools; richer `grep` and `find`; optional read hashes; an environment snapshot on the first message; nudges and a stop for repeated similar failures.
+- **Resume.** `--resume <log|last> [instruction]` rebuilds a run from its log; a `todo` tool keeps a plan that survives compaction.
+- **Permissions.** Installs, `sudo`, network, publishing, deletes, secrets, paths outside the project and MCP calls are allow, ask or deny. `--allow` and `--allow-net` widen it. With nobody to ask, the answer is no.
+- **Sandbox.** `--sandbox off|auto|strict` runs shell commands in a Seatbelt (macOS) or bubblewrap (Linux) sandbox with a registry and git-host allowlist. The bubblewrap path is verified on Linux; the macOS profile has not yet been tried on a Mac. There is no Windows sandbox and no per-host filtering on Linux yet.
+- **Skills, helpers and MCP.** Skills from `.zrun/skills` and `.claude/skills`; a read-only `delegate` sub-agent that shares the run's budget; MCP servers over stdio, reached through `tool_search` and `tool_call` so their definitions do not fill the prompt.
+- **Machine protocol.** `--json` streams events and accepts permission answers and messages on stdin (protocol v1, documented in `docs/architecture/code-protocol.md`).
+- **Joins zrun.** `--zrun` registers the run with the zrun daemon: edits are checked against claims (the holder is named when refused), reads and edits are recorded, notes arrive between tool calls, and the turn ends cleanly. The board rows and workspace launch for zrun code are not built yet.
+- **`zrun ui` (first cut).** A local web app on 127.0.0.1 with projects, workspaces and run threads, permission questions, per-file diffs, and commit, push and pull request buttons. It never pushes unless you press the button. The single-file binary does not include the app yet.
+- Docs: new `zrun code` and app pages; protocol and loop architecture notes.
+
+Known limits: not yet measured against a benchmark; live-model coverage is thin; the macOS sandbox profile and the web UI are unproven on real machines; the app shows `zrun code` runs only.
+
 ## 0.3.0
 
 Adds `zrun code`, an early built-in coding agent loop, and cheaper reviewer and tester sessions. Still 0.x: commands, config keys and file formats can change.

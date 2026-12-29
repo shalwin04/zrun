@@ -41,9 +41,12 @@ export interface ProviderResponse {
   stop: 'tool_use' | 'end' | 'length';
 }
 
+/** What a streaming provider reports while a reply is still arriving. */
+export type Delta = { kind: 'text'; text: string } | { kind: 'call'; name: string } | { kind: 'retry'; reason: string };
+
 export interface Provider {
   name: string;
-  complete(req: ProviderRequest, signal?: AbortSignal): Promise<ProviderResponse>;
+  complete(req: ProviderRequest, signal?: AbortSignal, onDelta?: (d: Delta) => void): Promise<ProviderResponse>;
 }
 
 export interface ToolContext {
@@ -54,17 +57,25 @@ export interface ToolContext {
   signal?: AbortSignal;
   /** Wall-clock time (epoch ms) after which the run is out of time; long-running tools stay inside it. */
   deadline?: number;
+  /** Set by the permission layer when this call was approved to go beyond the default sandbox policy. */
+  grant?: import('../sandbox/spec.js').Grant;
 }
 
 export interface ToolResult {
   text: string;
   isError?: boolean;
+  /** Model usage the tool spent itself (a sub-agent); the loop adds it to the run's budget. */
+  usage?: Usage;
+  /** Model calls the tool made (counted toward the call budget). */
+  calls?: number;
 }
 
 export interface Tool extends ToolSpec {
   run(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult>;
   /** The tool enforces its own timeout (and cleans up after it), so the loop does not cut it off. */
   selfTimed?: boolean;
+  /** Changes nothing: calls to read-only tools in one response may run at the same time. */
+  readOnly?: boolean;
   /** Called once when the run ends: stop anything the tool left running. */
   dispose?(): void;
 }

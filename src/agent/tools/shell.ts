@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import type { Sandbox } from '../sandbox/index.js';
 import type { Tool, ToolContext, ToolResult } from '../core/types.js';
 
 const DEFAULT_TIMEOUT_S = 120;
@@ -12,7 +13,7 @@ const KEEP = 1_000_000;
 const JOB_TAIL = 4000;
 
 /** Commands that change the project's dependencies or leave the project: refused unless the run is inside a throwaway container. */
-const INSTALL_RE = /(^|[;&|\s])(npm|pnpm|yarn|bun)\s+(install|i|add|remove|uninstall|update|upgrade)\b|\bpip3?\s+install\b|\bgem\s+install\b|\bbrew\s+(install|uninstall)\b|\bsudo\b/;
+export const INSTALL_RE = /(^|[;&|\s])(npm|pnpm|yarn|bun)\s+(install|i|add|remove|uninstall|update|upgrade)\b|\bpip3?\s+install\b|\bgem\s+install\b|\bbrew\s+(install|uninstall)\b|\bsudo\b/;
 
 const str = (a: Record<string, unknown>, k: string): string => {
   const v = a[k];
@@ -62,15 +63,43 @@ function killGroup(p: ChildProcess, sig: NodeJS.Signals): void {
   }
 }
 
+/** Every command we started that is still alive. Children run in their own process group, so a terminal Ctrl-C never reaches them: we clean up ourselves. */
+const live = new Set<ChildProcess>();
+let exitHook = false;
+
+function track(p: ChildProcess): void {
+  live.add(p);
+  p.once('exit', () => live.delete(p));
+  if (!exitHook) {
+    exitHook = true;
+    process.on('exit', () => killAllChildren());
+  }
+}
+
+/** Kill every command still running (used on force-quit and at process exit). */
+export function killAllChildren(): void {
+  for (const p of live) killGroup(p, 'SIGKILL');
+  live.clear();
+}
+
 /** Stop a process group politely, then for certain. */
 function stopGroup(p: ChildProcess): void {
   killGroup(p, 'SIGTERM');
   setTimeout(() => killGroup(p, 'SIGKILL'), 2000).unref();
 }
 
-function runForeground(command: string, ctx: ToolContext, timeoutS: number): Promise<ToolResult> {
+/** What to spawn for a command: plain bash, or the sandbox's wrapper around it. */
+function plan(command: string, ctx: ToolContext, sandbox?: Sandbox): { file: string; args: string[]; env: NodeJS.ProcessEnv } {
+  if (!sandbox) return { file: 'bash', args: ['-c', command], env: process.env };
+  const w = sandbox.wrap(command, ctx.root, ctx.grant);
+  return { file: w.file, args: w.args, env: { ...process.env, ...w.env } };
+}
+
+function runForeground(command: string, ctx: ToolContext, timeoutS: number, sandbox?: Sandbox): Promise<ToolResult> {
   return new Promise((resolve) => {
-    const p = spawn('bash', ['-c', command], { cwd: ctx.root, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    const w = plan(command, ctx, sandbox);
+    const p = spawn(w.file, w.args, { cwd: ctx.root, env: w.env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    track(p);
     const out = new Collector();
     let timedOut = false;
     let done = false;
@@ -171,7 +200,7 @@ const jobSpec = {
 };
 
 /** The bash tool and its companion job tool share one registry of background jobs. */
-export function makeShellTools(guardInstalls: boolean): Tool[] {
+export function makeShellTools(guardInstalls: boolean, sandbox?: Sandbox): Tool[] {
   const jobs = new Map<string, Job>();
   let dir: string | undefined;
   let counter = 0;
@@ -184,7 +213,9 @@ export function makeShellTools(guardInstalls: boolean): Tool[] {
     const id = `j${++counter}`;
     const file = path.join(dir, `${id}.log`);
     const fd = fs.openSync(file, 'a');
-    const child = spawn('bash', ['-c', command], { cwd: ctx.root, stdio: ['ignore', fd, fd], detached: true });
+    const w = plan(command, ctx, sandbox);
+    const child = spawn(w.file, w.args, { cwd: ctx.root, env: w.env, stdio: ['ignore', fd, fd], detached: true });
+    track(child);
     fs.closeSync(fd);
     child.unref();
     const job: Job = { id, command, child, file, started: Date.now() };
@@ -211,7 +242,7 @@ export function makeShellTools(guardInstalls: boolean): Tool[] {
       if (guardInstalls && INSTALL_RE.test(command))
         return { text: `refused: "${command.slice(0, 80)}" changes dependencies or needs elevated rights. Work with what is installed, or tell the user what to install.`, isError: true };
       if (a['background'] === true) return startJob(command, ctx);
-      return runForeground(command, ctx, num(a, 'timeout_seconds', DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S));
+      return runForeground(command, ctx, num(a, 'timeout_seconds', DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S), sandbox);
     },
   };
 

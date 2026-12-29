@@ -2,7 +2,7 @@
 
 This is an order of work, not a schedule. Each stage should be useful by itself before the next one starts, and anything marked *unverified* has not yet been tried with real agents. Feedback changes the order: open an issue to argue for something.
 
-## Where zrun is today (0.3)
+## Where zrun is today (0.4)
 
 zrun is a **coordination layer** for the coding agents you already use. Claude Code and Codex keep their own loops, models and UI. zrun adds what they lack when several of them share one repository: claims and stale-read checks, a harness (checks, protected paths, budgets, checkpoints), reviewer and tester agents, a git worktree per builder with automatic landing, cost per role, and handoff between agents. It is local-first and never pushes.
 
@@ -20,7 +20,7 @@ Known limits: Codex support is newer than Claude Code's; claims shared through t
 
 ## Then: `zrun agent`, an optional harness of its own
 
-*Early form shipped in 0.3 as `zrun code`: a standalone loop over your own API key, with contract gating, hard budgets and replayable logs. It is not yet wired into the daemon, board and workspaces.*
+*Shipped as `zrun code` (0.3, extended in 0.4): a standalone loop over your own API key with contract gating, hard budgets, replayable logs, streaming, resume, permissions, a sandbox, MCP, skills, a read-only helper, and a machine protocol. `--zrun` joins the daemon for claims and notes. Still to come: board rows and workspaces for zrun code runs, a terminal chat mode, writing sub-agents inside claims and worktrees, benchmark numbers.*
 
 Today zrun wraps other agents through hooks and MCP tools. That works, but it means hook processes on every tool call and limited control over cost and edits. The plan is an optional coding agent, **`zrun agent`**, that runs inside the same daemon, board, gates and workspaces. It sits alongside minimal and IDE-style harnesses such as pi and omp, and zrun stays usable over Claude Code and Codex either way.
 
@@ -55,7 +55,7 @@ API keys only at first. Whether a Claude or ChatGPT subscription may be used thr
 
 ## Not planned
 
-- Pushing code, opening pull requests, or any action outside the local repository. zrun merges locally only.
+- Pushing code or opening pull requests on its own. zrun merges locally only; the optional app has push and pull request buttons that act only when you press them.
 - A cloud account requirement. Everything keeps working with no network except the agents' own model calls.
 - Claiming to be a sandbox. zrun reduces accidents; use a container or VM for isolation.
 

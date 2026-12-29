@@ -101,7 +101,7 @@ test('context: stage 1 stubs old output, stage 2 builds a ledger and keeps pairi
   assert.equal(s1.stage, 1);
   assert.ok(s1.messages.some((m) => m.role === 'tool' && m.text.startsWith('[output elided')));
   const s2 = applyContext(msgs, { softTokens: 500, keepRecent: 6 }, ['use pnpm']);
-  assert.equal(s2.stage, 2);
+  assert.equal(s2.stage, 3);
   assert.ok(s2.messages.length < msgs.length);
   assert.notEqual(s2.messages[1]!.role, 'tool');
   const first = s2.messages[0]!;
@@ -140,7 +140,7 @@ test('cli: full run edits a file and the check gates it', async () => {
     );
     let out = '', err = '';
     const log = path.join(d, '..', `zc-${Date.now()}.jsonl`);
-    const code = await runCode(['make a.txt say good', '--model', 'm', '--base-url', s.url, '--cwd', d, '--check', 'grep -q good a.txt', '--log', log], { out: (x) => (out += x), err: (x) => (err += x) }, { OPENAI_API_KEY: 'k' });
+    const code = await runCode(['make a.txt say good', '--model', 'm', '--base-url', s.url, '--no-stream', '--cwd', d, '--check', 'grep -q good a.txt', '--log', log], { out: (x) => (out += x), err: (x) => (err += x) }, { OPENAI_API_KEY: 'k' });
     s.close();
     assert.equal(code, 0, err);
     assert.match(out, /fixed it/);
@@ -183,7 +183,7 @@ test('cli: contract is checked before the run and a failing baseline is told to 
   try {
     const s = await server(() => ({ json: { choices: [{ message: { content: 'ok' }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1 } } }));
     let err = '';
-    await runCode(['do it', '--model', 'm', '--base-url', s.url, '--cwd', d, '--check', 'echo missing script >&2; exit 1', '--max-calls', '1', '--log', path.join(d, 'l.jsonl')], { out: () => {}, err: (x) => (err += x) }, { OPENAI_API_KEY: 'k' });
+    await runCode(['do it', '--model', 'm', '--base-url', s.url, '--no-stream', '--cwd', d, '--check', 'echo missing script >&2; exit 1', '--max-calls', '1', '--log', path.join(d, 'l.jsonl')], { out: () => {}, err: (x) => (err += x) }, { OPENAI_API_KEY: 'k' });
     s.close();
     assert.match(err, /contract fails before any change/);
     const first = s.seen[0].body.messages.find((m: any) => m.role === 'user').content;
@@ -219,7 +219,8 @@ test('grep and find skip build output; read rejects backwards ranges', async () 
     fs.mkdirSync(path.join(d, '.next'));
     fs.writeFileSync(path.join(d, '.next', 'x.js'), 'export const needle = 1');
     fs.writeFileSync(path.join(d, 'a.ts'), 'export const needle = 2\nline2');
-    const [read, , find, grep] = defaultTools();
+    const by = (n: string) => defaultTools().find((t) => t.name === n);
+    const [read, find, grep] = [by('read'), by('find'), by('grep')];
     assert.equal((await grep!.run({ pattern: 'needle' }, { root: d })).text, 'a.ts:1:export const needle = 2');
     assert.equal((await find!.run({}, { root: d })).text, 'a.ts');
     const r = await read!.run({ path: 'a.ts', start: 2, end: 1 }, { root: d });

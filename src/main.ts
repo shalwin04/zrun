@@ -67,6 +67,7 @@ const HELP = `zrun: coordinate coding agents on one project
   zrun autonomy [supervised|gated|autonomous]  one dial for review, tester and commit gating
   zrun receipts                          what each finished turn passed (checks, tests, review)
   zrun                                   open the multiplexer: board + agents in a new tab (same as zrun term)
+  zrun ui [--port N] [--no-open]         the app: projects, workspaces, threads, diffs and PRs in your browser
   zrun board [--files]                   live board: what needs you, agents, files held, working folders
   zrun report [7d|24h] [--json]          what the agents did: turns, first-pass rate, retries, blocks, review
   zrun harness [init|check|show]         project policy: checks, protected paths, limits (.zrun/harness.json)
@@ -300,6 +301,37 @@ async function main(argv: string[]): Promise<number> {
       const r = await call<{ started: boolean; spawning?: boolean; reason?: string; tester?: string }>('cli_test', { cwd });
       console.log(r.started ? `sent to ${r.tester}` : (r.reason ?? 'not started'));
       return r.started || r.spawning ? 0 : 1;
+    }
+    case 'ui': {
+      const { startUiServer } = await import('./ui/server.js');
+      const pi = rest.indexOf('--port');
+      const port = pi >= 0 ? Number(rest[pi + 1]) : 0;
+      let seeds: string[] = [];
+      try {
+        seeds = JSON.parse(fs.readFileSync(path.join(dataDir(), 'recent-projects.json'), 'utf8'));
+      } catch {
+        /* none yet */
+      }
+      seeds = [...new Set([projectRoot(cwd), ...seeds])];
+      const ui = await startUiServer({ port: Number.isFinite(port) ? port : 0, seedProjects: () => seeds });
+      process.stdout.write(`zrun app: ${ui.url}\nOpen that address in your browser (it carries the access token). Ctrl-C stops the app and its runs.\n`);
+      if (!rest.includes('--no-open')) {
+        const opener = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
+        try {
+          const { spawn: sp } = await import('node:child_process');
+          sp(opener, process.platform === 'win32' ? ['/c', 'start', '', ui.url] : [ui.url], { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+        } catch {
+          /* the URL is printed */
+        }
+      }
+      await new Promise<void>((resolve) => {
+        const stop = () => {
+          void ui.close().then(resolve);
+        };
+        process.once('SIGINT', stop);
+        process.once('SIGTERM', stop);
+      });
+      return 0;
     }
     case 'board':
       return runBoard(cwd, { view: rest.includes('--files') ? 'files' : 'board' });

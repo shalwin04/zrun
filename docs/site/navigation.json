@@ -51,6 +51,10 @@
    {
     "slug": "code",
     "title": "zrun code"
+   },
+   {
+    "slug": "app",
+    "title": "The zrun app"
    }
   ]
  },

@@ -35,7 +35,7 @@ test('loop runs tools then finishes; usage and events recorded', async () => {
   try {
     fs.writeFileSync(path.join(d, 'a.txt'), 'hello\nworld');
     const events: AgentEvent[] = [];
-    const r = await runLoop({ ...base(d), provider: scriptedProvider([call('1', 'read', { path: 'a.txt' }), end()]), log: (e) => events.push(e) });
+    const r = await runLoop({ ...base(d), provider: scriptedProvider([call('1', 'read', { path: 'a.txt', hashes: true }), end()]), log: (e) => events.push(e) });
     assert.equal(r.ending, 'done');
     assert.equal(r.calls, 2);
     assert.equal(r.usage.input, 20);
@@ -161,4 +161,50 @@ test('verify: one extra round before the run may end', async () => {
     const off = await runLoop({ ...base(d), provider: scriptedProvider([end('done')]) });
     assert.equal(off.calls, 1);
   } finally { rm(d); }
+});
+
+test('read-only calls in one response overlap; state-changing calls run alone and in order', async () => {
+  let running = 0;
+  let peak = 0;
+  const order: string[] = [];
+  const mk = (name: string, readOnly: boolean): import('../../src/agent/index.js').Tool => ({
+    name,
+    description: 'd',
+    schema: { type: 'object' },
+    readOnly,
+    run: async (a) => {
+      running++;
+      peak = Math.max(peak, running);
+      order.push(`${name}:${String(a.i)}`);
+      await new Promise((r) => setTimeout(r, 30));
+      running--;
+      return { text: 'ok' };
+    },
+  });
+  const r = await runLoop({
+    system: 's',
+    task: 't',
+    root: process.cwd(),
+    tools: [mk('read', true), mk('write', false)],
+    provider: scriptedProvider([
+      { calls: [1, 2, 3].map((i) => ({ id: `r${i}`, name: 'read', args: { i } })), usage, stop: 'tool_use' },
+      end(),
+    ]),
+  });
+  assert.equal(r.ending, 'done');
+  assert.equal(peak, 3);
+  peak = 0;
+  order.length = 0;
+  await runLoop({
+    system: 's',
+    task: 't',
+    root: process.cwd(),
+    tools: [mk('read', true), mk('write', false)],
+    provider: scriptedProvider([
+      { calls: [{ id: 'a', name: 'read', args: { i: 1 } }, { id: 'b', name: 'write', args: { i: 2 } }, { id: 'c', name: 'write', args: { i: 3 } }, { id: 'd', name: 'read', args: { i: 4 } }], usage, stop: 'tool_use' },
+      end(),
+    ]),
+  });
+  assert.equal(peak, 1);
+  assert.deepEqual(order, ['read:1', 'write:2', 'write:3', 'read:4']);
 });

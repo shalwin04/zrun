@@ -27,6 +27,7 @@ zrun workspace [list|new|path|sync|prune|rm] <name>   (alias: ws)
 zrun integrate [workspace] [--commit] [--check] [--auto] [--json]
 zrun autonomy [supervised|gated|autonomous]
 zrun receipts
+zrun ui [--port N] [--no-open]
 zrun board [--files]
 zrun report [7d|24h] [--json]
 zrun harness [init|check|show]
