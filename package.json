@@ -8,6 +8,7 @@
   },
   "files": [
     "dist/src",
+    "dist/ui",
     "docs/site",
     "LICENSE",
     "NOTICE",
@@ -19,9 +20,9 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "tsc && node -e \"require('fs').chmodSync('dist/src/cli.js',0o755)\"",
+    "build": "tsc && node -e \"require('fs').chmodSync('dist/src/cli.js',0o755)\" && node scripts/build-ui.mjs",
     "dev": "tsc --watch",
-    "lint": "tsc --noEmit",
+    "lint": "tsc --noEmit && tsc -p packages/app",
     "test": "npm run build && node --test $(find dist/test -name '*.test.js' | sort)",
     "clean": "rm -rf dist",
     "prepublishOnly": "npm run build",
@@ -30,9 +31,10 @@
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
-    "typescript": "^5.7.0",
     "esbuild": "^0.25.0",
-    "postject": "^1.0.0-alpha.6"
+    "postject": "^1.0.0-alpha.6",
+    "preact": "^10.29.8",
+    "typescript": "^5.7.0"
   },
   "license": "Apache-2.0",
   "publishConfig": {
