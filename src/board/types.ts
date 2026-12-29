@@ -7,6 +7,8 @@ export interface BoardAgent {
   phase: 'working' | 'idle';
   task: string;
   waiting: boolean;
+  /** What a self-reporting agent is asking, when it says so. */
+  asking?: string;
   limit: boolean;
   turn: number;
   maxTurns?: number;

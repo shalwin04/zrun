@@ -47,7 +47,7 @@ export class TermMonitor {
       }
       const reading = analyzeOutput(text);
       if (reading.limit) s.limitHit = true;
-      s.waiting = reading.waiting;
+      s.waiting = !!s.asking || reading.waiting;
       (byProject.get(s.projectId) ?? byProject.set(s.projectId, []).get(s.projectId)!).push(s);
     }
     for (const [projectId, group] of byProject) {

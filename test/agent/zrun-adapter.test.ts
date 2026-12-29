@@ -61,7 +61,8 @@ test('joins the zrun session, asks before edits, records edits and reads, passes
     await s.hooks.afterTool!({ id: 'y', name: 'write', args: { path: 'failed.ts' } }, { text: 'bad', isError: true }); // a failed edit is not recorded
     await s.end();
     const methods = d.calls.map((c) => c.method);
-    assert.deepEqual(d.calls.find((c) => c.method === 'register')!.params, { agent: 'zrun-code', cwd: '/work', role: 'builder' });
+    const { pane: _pane, ...regParams } = d.calls.find((c) => c.method === 'register')!.params;
+    assert.deepEqual(regParams, { agent: 'zrun-code', cwd: '/work', role: 'builder' });
     assert.ok(d.calls.filter((c) => c.method !== 'register').every((c) => c.token === 'tok1'));
     assert.deepEqual(d.calls.filter((c) => c.method === 'record_edit').map((c) => c.params.path), ['/work/free.ts']);
     assert.deepEqual(d.calls.filter((c) => c.method === 'record_read').map((c) => c.params.path), ['/work/a.ts']);
@@ -109,5 +110,42 @@ test('through the loop: a claimed file is refused with the holder named, updates
   } finally {
     d.close();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a turn starts with the task (the daemon answers what the others do), and questions to the developer are reported while they wait', async () => {
+  const d = await fakeDaemon((m) => (m === 'register' ? { token: 'tok2', label: 'zrun-code-2', sessionId: 's2' } : m === 'prompt_context' ? { text: 'zrun: you are zrun-code-2. claude-1 asked: "fix login"' } : {}));
+  try {
+    const s = await joinZrun('/work', { socket: d.socket });
+    if ('error' in s) throw new Error(s.error);
+    const text = await s.start('add rate limiting');
+    assert.match(text, /claude-1 asked/);
+    await s.asking('install: npm install left-pad');
+    await s.answered();
+    await s.end();
+    assert.deepEqual(d.calls.find((c) => c.method === 'prompt_context')!.params, { prompt: 'add rate limiting' });
+    const signals = d.calls.filter((c) => c.method === 'signal').map((c) => c.params);
+    assert.deepEqual(signals, [{ kind: 'asking', text: 'install: npm install left-pad' }, { kind: 'answered' }]);
+    const order = d.calls.map((c) => c.method).filter((m) => m !== 'register');
+    assert.deepEqual(order, ['prompt_context', 'signal', 'signal', 'turn_end']);
+  } finally {
+    d.close();
+  }
+});
+
+test('with no daemon answers, start returns nothing and never throws', async () => {
+  const d = await fakeDaemon((m) => {
+    if (m === 'register') return { token: 'tok3', label: 'zrun-code-3', sessionId: 's3' };
+    throw new Error('daemon busy');
+  });
+  try {
+    const s = await joinZrun('/work', { socket: d.socket });
+    if ('error' in s) throw new Error(s.error);
+    assert.equal(await s.start('task'), '');
+    await s.asking('x');
+    await s.answered();
+    await s.end();
+  } finally {
+    d.close();
   }
 });

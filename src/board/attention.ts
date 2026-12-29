@@ -23,7 +23,7 @@ export function computeAttention(agents: BoardAgent[], ctx: AttentionContext): A
       if (a.limit) out.push({ ...base, level: 'soon', text: 'hit its usage limit', hint: `the ${a.role} is out of quota; that step pauses until it resets` });
       continue;
     }
-    if (a.waiting) out.push({ ...base, level: 'now', text: 'is waiting for your answer', hint: 'enter to open its pane' });
+    if (a.waiting) out.push({ ...base, level: 'now', text: a.asking ? `asks: ${a.asking}` : 'is waiting for your answer', hint: 'enter to open its pane' });
     if (a.gate.gaveUp) {
       out.push({ ...base, level: 'now', text: `could not get ${a.gate.failed.join(', ') || 'the checks'} passing after ${a.gate.tries} tries`, hint: 'open it, or rewind with "zrun checkpoints"' });
     }

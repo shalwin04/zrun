@@ -6,6 +6,7 @@ description: Every zrun command.
 
 ```
 zrun run <claude|codex> [agent args]
+zrun run code [--workspace[=name]] "<task>" [zrun code options]
 zrun handoff <claude|codex> [--print|--pane]
 zrun term [claude] [codex] | zrun term stop
 zrun spawn <builder|reviewer|tester> [claude]

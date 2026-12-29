@@ -12,9 +12,21 @@ export interface ZrunSession {
   hooks: Hooks;
   token: string;
   label: string;
+  /** A turn starts with this task: the daemon records it, takes the checkpoint, and returns what the others are doing (text to show the model). */
+  start(task: string): Promise<string>;
+  /** The developer is being asked something (shown on the board as waiting) / has answered. */
+  asking(text: string): Promise<void>;
+  answered(): Promise<void>;
   /** Release claims and tell the others the turn is over. */
   end(): Promise<void>;
 }
+
+/** The tmux pane this process runs in, if any (tmux sets TMUX, socket path first, and TMUX_PANE). */
+const currentPane = (env = process.env): { socket: string; id: string } | undefined => {
+  const socket = env.TMUX?.split(',')[0];
+  const id = env.TMUX_PANE;
+  return socket && id ? { socket, id } : undefined;
+};
 
 const EDITS = new Set(['write', 'replace', 'edit']);
 const pathOf = (cwd: string, c: ToolCall): string | undefined => (typeof c.args.path === 'string' && c.args.path ? path.resolve(cwd, c.args.path) : undefined);
@@ -25,7 +37,7 @@ export async function joinZrun(cwd: string, o: { agent?: string; socket?: string
   let label: string;
   try {
     if (!o.socket) await ensureDaemon();
-    const reg = await call<{ token: string; label: string }>('register', { agent: o.agent ?? 'zrun-code', cwd, role: 'builder' }, opts());
+    const reg = await call<{ token: string; label: string }>('register', { agent: o.agent ?? 'zrun-code', cwd, role: 'builder', pane: currentPane() }, opts());
     token = reg.token;
     label = reg.label;
   } catch (e) {
@@ -65,5 +77,13 @@ export async function joinZrun(cwd: string, o: { agent?: string; socket?: string
       return inbox?.text ? { append: `[zrun] ${inbox.text}` } : undefined;
     },
   };
-  return { hooks, token, label, end: async () => void (await safe(() => call('turn_end', {}, opts(token)))) };
+  return {
+    hooks,
+    token,
+    label,
+    start: async (task) => (await safe(() => call<{ text: string }>('prompt_context', { prompt: task }, opts(token))))?.text ?? '',
+    asking: async (text) => void (await safe(() => call('signal', { kind: 'asking', text }, opts(token)))),
+    answered: async () => void (await safe(() => call('signal', { kind: 'answered' }, opts(token)))),
+    end: async () => void (await safe(() => call('turn_end', {}, opts(token)))),
+  };
 }

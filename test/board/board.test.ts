@@ -359,3 +359,31 @@ test('board: l and v on an agent row that has a workspace land or check it', () 
   assert.match(renderScreen(st, initialView(), [], { cols: 120, rows: 24 }, false).join('\n'), /l land · v check/);
   assert.equal(reduce(initialView(), 'l', { ...ctx, state: state({ agents: [agent()] }) }).action.type, 'none');
 });
+
+test('a self-reporting agent (zrun code) shows what it asks on the board while it waits, and stops showing it once answered', async () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zr-ask-')));
+  process.env.ZRUN_HOME = path.join(tmp, 'home');
+  const root = path.join(tmp, 'proj');
+  fs.mkdirSync(root);
+  const socket = path.join(tmp, 's.sock');
+  const d = await startDaemon({ socket, store: new MemoryStore(), engineFor: () => new FakeEngine(), monitorMs: 60_000 });
+  const rpc = (m: string, p: Record<string, unknown>, token?: string) => call<any>(m, p, { socket, token });
+  try {
+    const b = await rpc('register', { agent: 'zrun-code', cwd: root, role: 'builder' });
+    await rpc('prompt_context', { prompt: 'add rate limiting' }, b.token);
+    assert.deepEqual((await rpc('cli_board', { cwd: root })).attention, []);
+    await rpc('signal', { kind: 'asking', text: 'install: npm install left-pad' }, b.token);
+    const s = await rpc('cli_board', { cwd: root });
+    assert.equal(s.agents[0].agent, 'zrun-code');
+    assert.equal(s.agents[0].waiting, true);
+    assert.equal(s.attention[0].level, 'now');
+    assert.match(s.attention[0].text, /install: npm install left-pad/);
+    await rpc('signal', { kind: 'answered' }, b.token);
+    const s2 = await rpc('cli_board', { cwd: root });
+    assert.equal(s2.agents[0].waiting, false);
+    assert.deepEqual(s2.attention, []);
+  } finally {
+    await d.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
