@@ -46,7 +46,9 @@ function sh(script: string, cwd: string, timeoutMs: number): Promise<string> {
 
 /** One line per tool that is installed, "name: first line of its version output"; tools that are missing are listed once at the end. */
 async function toolLines(cwd: string): Promise<{ present: string[]; missing: string[] }> {
-  const script = PROBES.map(([c, flag]) => `if command -v ${c} >/dev/null 2>&1; then echo "+ ${c}: $(timeout 3 ${c} ${flag} 2>&1 | grep -v '^Picked up' | head -1)"; else echo "- ${c}"; fi`).join('\n');
+  // macOS has no `timeout`: use timeout or gtimeout when present, else run the probe directly (the whole call is bounded anyway).
+  const guard = 'if command -v timeout >/dev/null 2>&1; then _t() { timeout 3 "$@"; }; elif command -v gtimeout >/dev/null 2>&1; then _t() { gtimeout 3 "$@"; }; else _t() { "$@"; }; fi';
+  const script = [guard, ...PROBES.map(([c, flag]) => `if command -v ${c} >/dev/null 2>&1; then echo "+ ${c}: $(_t ${c} ${flag} 2>&1 | grep -v '^Picked up' | head -1)"; else echo "- ${c}"; fi`)].join('\n');
   const out = await sh(script, cwd, 20_000);
   const present: string[] = [];
   const missing: string[] = [];
