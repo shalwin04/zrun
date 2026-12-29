@@ -36,7 +36,7 @@ Early release (0.4): pre-1.0, so commands, config keys and file formats may chan
 
 ## Roadmap
 
-Next: Codex hardening, cheaper reviewer and tester helpers, a Homebrew tap. Later: an optional agent harness of its own (`zrun agent`). See [docs/ROADMAP.md](docs/ROADMAP.md).
+Next: `zrun code` as a first-class teammate (own workspace, board rows, safe parallel work and a merge queue, measured results), then a terminal chat mode, more providers and editor support. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Requirements
 
