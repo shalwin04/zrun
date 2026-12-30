@@ -16,9 +16,9 @@ Known limits: Codex support is newer than Claude Code's; claims shared through t
 
 Goal: running several agents, zrun code among them, should be something you can leave alone.
 
-- **`zrun run code`** *(in progress)*. Start `zrun code` in a workspace of its own as a builder: it records the task as the turn, shows on the board, answers go through the board, and checks, tests and review run after it like any other builder. Then `zrun spawn code` and a board key to open one.
+- **`zrun run code`** *(shipped on the main line after 0.4)*. Starts `zrun code` in a workspace of its own as a builder: it records the task as the turn, shows on the board, permission questions show there too, and checks, tests and review run after it like any other builder. `zrun spawn code "<task>"` opens one in a new pane. Still to come: a board key to open one.
 - **Safe parallel work.** Reserving paths before a run starts (`--scope`, shipped on the main line after 0.4) refuses overlaps with other agents and unlanded workspaces. Landing already runs through one lane per project (checks on a scratch copy first, conflicts sent back to the builder); next is predicting conflicts between pending workspaces and helping the planner split work by area.
-- **Writing sub-agents.** A helper that may edit, only inside its own scope and its own worktree, and whose work lands in the branch it started from when its checks pass (the existing landing path). zrun still never pushes.
+- **Writing sub-agents** *(first version shipped, behind `--workers`)*. A `worker` tool: each worker edits in a git worktree of its own, inside a scope you or the agent give it, and its work is merged into the parent's tree when the contract passes and nothing outside the scope changed. Otherwise its branch is kept for you. zrun still never pushes. Still to come: measuring whether it beats one agent, and showing workers on the board.
 - **Numbers.** Repeated runs of the same tasks (five trials, paired comparison, versions and budgets recorded) so claims about `zrun code` rest on measurements, plus a benchmark for parallel agents: conflicts, merge failures, tokens and time to green, with and without claims.
 - **A control API.** `zrun ctl` to list, start, message, wait for and stop runs from scripts and other agents, and a terminal thread view of one run.
 

@@ -10,6 +10,7 @@ zrun run code [--workspace[=name]] "<task>" [zrun code options]
 zrun handoff <claude|codex> [--print|--pane]
 zrun term [claude] [codex] | zrun term stop
 zrun spawn <builder|reviewer|tester> [claude]
+zrun spawn code "<task>" [zrun code options]
 zrun test
 zrun up [claude] [codex]
 zrun ps / zrun kill <pid>|--all

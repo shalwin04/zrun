@@ -9,6 +9,7 @@ import { runLoop, VERIFY_PROMPT } from './core/loop.js';
 import { discoverSkills, skillRoots, skillsPrompt, skillTool } from './skills.js';
 import { loadMcpConfig, mcpPrompt, mcpTools, startMcp } from './mcp.js';
 import { delegateTool } from './tools/delegate.js';
+import { workerTool } from './tools/worker.js';
 import { chainHooks } from './core/permissions.js';
 import { createJsonIo, PROTOCOL_VERSION, type JsonIo } from './jsonio.js';
 import { createSandbox, type SandboxMode } from './sandbox/index.js';
@@ -36,6 +37,7 @@ export const CODE_HELP = `zrun code: a coding agent loop (API key; no subscripti
   --allow <kinds>               approve kinds of action up front instead of being asked: install, sudo, net, publish, delete, secrets, outside, or all
   --sandbox <off|auto|strict>   confine commands: writes only in the project, credentials hidden, network only to registries and git hosts (default auto: use it where available)
   --allow-net <hosts>           hosts reachable without asking, besides package registries and git hosts (comma list, or all)
+  --workers                     let the agent hand independent parts to workers: each edits in a git worktree of its own, inside a scope, and is merged back when the check passes (needs a git repository)
   --scope <paths>               reserve files or folders (comma separated) before starting; refuses if others hold or have changed them, and edits outside them are refused (implies --zrun)
   --force-scope                 start even if the scope overlaps other work
   --zrun                        join the zrun project session: file claims with other agents, their notes in tool results, run recorded on the board
@@ -85,6 +87,7 @@ export interface CodeArgs {
   sandbox: SandboxMode;
   noSkills: boolean;
   noDelegate: boolean;
+  workers: boolean;
   noMcp: boolean;
   json: boolean;
   zrun: boolean;
@@ -102,7 +105,7 @@ export interface CodeArgs {
 }
 
 export function parseCodeArgs(argv: string[]): CodeArgs | string {
-  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, allow: [], sandbox: 'auto', noSkills: false, noDelegate: false, noMcp: false, json: false, zrun: false, scope: [], forceScope: false, allowNet: [], baseline: false, verify: false, noEnv: false, noStream: false, cwd: process.cwd() };
+  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, allow: [], sandbox: 'auto', noSkills: false, noDelegate: false, workers: false, noMcp: false, json: false, zrun: false, scope: [], forceScope: false, allowNet: [], baseline: false, verify: false, noEnv: false, noStream: false, cwd: process.cwd() };
   const num = (v: string | undefined, name: string): number | string => {
     const n = Number(v);
     return v !== undefined && Number.isFinite(n) && n >= 0 ? n : `${name} needs a non-negative number`;
@@ -120,6 +123,10 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
     }
     if (k === '--zrun') {
       a.zrun = true;
+      continue;
+    }
+    if (k === '--workers') {
+      a.workers = true;
       continue;
     }
     if (k === '--scope') {
@@ -505,6 +512,7 @@ export async function runCode(argv: string[], io0: { out: (s: string) => void; e
       ...defaultTools(notes, { plan, sandbox: sb.sandbox }),
       ...(skills.length ? [skillTool(skills)] : []),
       ...(mcp.clients.length ? mcpTools(mcp) : []),
+      ...(a.workers ? [workerTool({ provider, root: a.cwd, sandbox: sb.sandbox, hooks, ask, signal: ctl.signal, log: sink, allowOutside: a.allowOutside, gate: a.check ? (dir) => contractGate(a.check!, dir) : undefined, extraTools: skills.length ? [skillTool(skills)] : [] })] : []),
       ...(a.noDelegate ? [] : [delegateTool({ provider, root: a.cwd, hooks, ask, signal: ctl.signal, log: sink, allowOutside: a.allowOutside, extraTools: skills.length ? [skillTool(skills)] : [] })]),
     ],
     hooks,

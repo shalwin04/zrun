@@ -18,6 +18,14 @@ export function agentCommand(agent: string, extra = ''): string {
   return `${selfCommand(q)} ${extra}${agent}`.trim();
 }
 
+/** Single-quote a word for the shell (the pane command runs through one). */
+export const shellQuote = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
+
+/** The pane command that starts zrun code: `zrun run [--workspace=name] code <args>`, every argument quoted. */
+export function codeCommand(workspace: string | undefined, args: string[]): string {
+  return `${agentCommand('code', workspace ? `run --workspace=${workspace} ` : 'run ')} ${args.map(shellQuote).join(' ')}`.trim();
+}
+
 export function boardCommand(): string {
   return `${selfCommand(q)} board`;
 }

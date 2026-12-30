@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`--workers`.** A `worker` tool: independent parts of a task run as sub-agents that edit in a git worktree of their own, inside a scope, up to 3 at once. A worker's work is merged into the parent's tree when the contract passes and it changed nothing outside its scope (shell commands included); otherwise its branch is kept and the reason is reported. Early and unmeasured.
+- **`zrun spawn code "<task>"`.** Opens `zrun code` as a builder in its own workspace in a new pane.
 - **`zrun run code "<task>"`.** Starts `zrun code` as a builder in a workspace of its own and joins the session. The daemon records the task as the turn, takes the checkpoint, tells the other agents, and runs checks, tests and review after the turn; a permission question shows on the board ("asks: ...") while you decide.
 
 - **`--scope <paths>`.** Reserve files or folders before a `zrun code --zrun` run starts. zrun refuses to start when another agent reserved or is editing them, or when an unlanded workspace has already changed them, and holds the run to its scope (edits outside are refused). `--force-scope` overrides.

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, readLeftovers, stopProcs } from './agents/children.js';
 import { call, daemonAlive, ensureDaemon } from './daemon/client.js';
-import { defaultEngine, startTerm, stopTerm, termSessionName, agentCommand } from './term/session.js';
+import { defaultEngine, startTerm, stopTerm, termSessionName, agentCommand, codeCommand } from './term/session.js';
 import { followOffer, handoffTo } from './handoff/flow.js';
 import { INSTALL_HINT, herdrInstalled, openPane, shellQuote, up } from './integrations/herdr.js';
 import { startDaemon } from './daemon/server.js';
@@ -152,6 +152,31 @@ async function main(argv: string[]): Promise<number> {
       return followOffer(await runAgent(args[0], args.slice(1), { role }), process.cwd());
     }
     case 'spawn': {
+      if (rest[0] === 'code') {
+        // zrun spawn code "<task>" [zrun code options]: another builder, this time our own loop, in a workspace of its own
+        const codeArgs = rest.slice(1);
+        if (!codeArgs.some((x) => !x.startsWith('-')) && !codeArgs.includes('--resume')) {
+          process.stderr.write('usage: zrun spawn code "<task>" [--scope paths] [--check "<command>"] [more zrun code options]\n');
+          return 1;
+        }
+        const engine = defaultEngine();
+        const session = termSessionName(cwd);
+        if (!engine.available().ok || !engine.hasSession(session)) {
+          process.stderr.write('zrun: no zrun tmux session for this project. Start one with "zrun term" first.\n');
+          return 1;
+        }
+        await ensureDaemon();
+        let flag = 'run ';
+        if (loadConfig(cwd).workspace.mode !== 'never') {
+          const taken = new Set(listWorkspaces(projectRoot(cwd)).map((w) => w.name));
+          let name = 'code';
+          for (let n = 2; taken.has(name); n++) name = `code-${n}`;
+          flag = `run --workspace=${name} `;
+        }
+        engine.spawn({ session, cwd, window: 'agents', command: codeCommand(/--workspace=(\S+)/.exec(flag)?.[1], codeArgs), split: 'left', detached: true });
+        console.log(`opened zrun code${flag.includes('--workspace') ? ` in workspace ${/--workspace=(\S+)/.exec(flag)![1]}` : ''}. Open the session with "zrun term".`);
+        return 0;
+      }
       // "zrun spawn claude" means a builder running claude
       const short = rest[0] === 'claude' || rest[0] === 'codex';
       const role = short ? 'builder' : rest[0];

@@ -76,6 +76,8 @@ export interface Tool extends ToolSpec {
   selfTimed?: boolean;
   /** Changes nothing: calls to read-only tools in one response may run at the same time. */
   readOnly?: boolean;
+  /** Works somewhere of its own (e.g. a separate worktree): calls in one response may run at the same time as other parallel tools. */
+  parallel?: boolean;
   /** Called once when the run ends: stop anything the tool left running. */
   dispose?(): void;
 }

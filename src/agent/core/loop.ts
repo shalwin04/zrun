@@ -227,7 +227,7 @@ async function runCalls(calls: ToolCall[], byName: Map<string, Tool>, o: RunOpti
   let i = 0;
   while (i < calls.length) {
     let j = i;
-    while (j < calls.length && j - i < MAX_PARALLEL && byName.get(calls[j]!.name)?.readOnly) j++;
+    while (j < calls.length && j - i < MAX_PARALLEL && (byName.get(calls[j]!.name)?.readOnly || byName.get(calls[j]!.name)?.parallel)) j++;
     if (j === i) j = i + 1; // not read-only (or unknown): alone
     const group = calls.slice(i, j);
     // questions to the user are asked one at a time, before anything in the group starts
