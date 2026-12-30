@@ -10,6 +10,7 @@ import { discoverSkills, skillRoots, skillsPrompt, skillTool } from './skills.js
 import { loadMcpConfig, mcpPrompt, mcpTools, startMcp } from './mcp.js';
 import { delegateTool } from './tools/delegate.js';
 import { workerTool } from './tools/worker.js';
+import { detectDiagnose, diagnoseHooks } from './diagnose.js';
 import { chainHooks } from './core/permissions.js';
 import { createJsonIo, PROTOCOL_VERSION, type JsonIo } from './jsonio.js';
 import { createSandbox, type SandboxMode } from './sandbox/index.js';
@@ -32,6 +33,7 @@ export const CODE_HELP = `zrun code: a coding agent loop (API key; no subscripti
   --model <name>                model id (required unless ZRUN_CODE_MODEL is set)
   --base-url <url>              OpenAI-compatible endpoint (OpenRouter, Ollama, vLLM, Gemini compat...)
   --check "<command>"           the contract: the run only counts as passed when this exits 0
+  --diagnose <cmd|auto|off>     after each file change run a fast check (type check or compile) and show new problems at once (default auto: tsc, cargo check or go build when present)
   --verify                      before finishing, make the model re-check the task from the outside (one extra round)
   --resume <log|last>           continue a run from its log (add words after it to give the model a new instruction)
   --allow <kinds>               approve kinds of action up front instead of being asked: install, sudo, net, publish, delete, secrets, outside, or all
@@ -96,6 +98,7 @@ export interface CodeArgs {
   allowNet: string[];
   baseline: boolean;
   verify: boolean;
+  diagnose?: string;
   noEnv: boolean;
   noStream: boolean;
   resume?: string;
@@ -179,6 +182,7 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
       case '--model': a.model = v; break;
       case '--base-url': a.baseUrl = v; break;
       case '--check': a.check = v; break;
+      case '--diagnose': a.diagnose = v; break;
       case '--cwd': a.cwd = path.resolve(v); break;
       case '--log': a.log = path.resolve(v); break;
       case '--allow': {
@@ -488,7 +492,10 @@ export async function runCode(argv: string[], io0: { out: (s: string) => void; e
       io.err(`scope: ${a.scope.join(', ')}${r.conflicts.length ? ' (overlaps ignored: --force-scope)' : ''}\n`);
     }
   }
-  const hooks = chainHooks(zs && !('error' in zs) ? zs.hooks : undefined, defaultPolicy({ root: a.cwd, allow: a.allow, hosts: a.allowNet, allowOutside: a.allowOutside }));
+  const diagCmd = a.diagnose === 'off' ? undefined : a.diagnose && a.diagnose !== 'auto' ? a.diagnose : detectDiagnose(a.cwd);
+  const diag = diagCmd ? diagnoseHooks({ cmd: diagCmd, cwd: a.cwd, note: (m) => io.err(m) }) : undefined;
+  if (diag) await diag.prime();
+  const hooks = chainHooks(zs && !('error' in zs) ? zs.hooks : undefined, diag, defaultPolicy({ root: a.cwd, allow: a.allow, hosts: a.allowNet, allowOutside: a.allowOutside }));
   const baseAsk = io.ask ?? (process.stdin.isTTY ? ttyAsker(io.err) : undefined);
   // under zrun the board shows the question while it waits
   const ask: typeof baseAsk = baseAsk && zs && !('error' in zs)
