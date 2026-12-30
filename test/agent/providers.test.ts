@@ -112,7 +112,8 @@ test('context: stage 1 stubs old output, stage 2 builds a ledger and keeps pairi
 test('cli: arg parsing and provider selection', () => {
   const a = parseCodeArgs(['fix', 'the', 'bug', '--model', 'm', '--check', 'npm test', '--max-calls', '5']);
   assert.ok(typeof a !== 'string' && a.task === 'fix the bug' && a.check === 'npm test' && a.maxCalls === 5);
-  assert.equal(parseCodeArgs(['--model', 'm']), 'a task is required');
+  assert.match(parseCodeArgs(['--model', 'm']) as string, /^a task is required/);
+  assert.equal(typeof parseCodeArgs(['--model', 'm', '--chat']), 'object');
   assert.match(String(parseCodeArgs(['x', '--nope', '1'])), /unknown option/);
   const v = parseCodeArgs(['t', '--model', 'm', '--verify']);
   assert.ok(typeof v !== 'string' && v.verify === true);
@@ -125,6 +126,17 @@ test('cli: arg parsing and provider selection', () => {
   assert.equal(typeof makeProvider({ ...ok, provider: 'gemini' }, { GOOGLE_API_KEY: 'g' }), 'object');
   assert.match(String(makeProvider({ ...ok, provider: 'gemini' }, {})), /GEMINI_API_KEY/);
   assert.match(String(makeProvider({ ...ok, model: undefined }, { ANTHROPIC_API_KEY: 'k' })), /model is required/);
+  // OpenRouter and Ollama
+  const or = makeProvider({ ...ok, provider: 'openrouter', model: 'anthropic/claude-x' }, { OPENROUTER_API_KEY: 'k' });
+  assert.ok(typeof or === 'object' && or.name === 'openrouter:anthropic/claude-x');
+  assert.match(String(makeProvider({ ...ok, provider: 'openrouter' }, {})), /OPENROUTER_API_KEY/);
+  const auto = makeProvider(ok, { OPENROUTER_API_KEY: 'k' });
+  assert.ok(typeof auto === 'object' && auto.name === 'openrouter:m'); // only an OpenRouter key: use it
+  const both = makeProvider(ok, { OPENROUTER_API_KEY: 'k', OPENAI_API_KEY: 'o' });
+  assert.ok(typeof both === 'object' && both.name === 'openai:m'); // an OpenAI key present: openai stays the default
+  const ol = makeProvider({ ...ok, provider: 'ollama', model: 'qwen' }, {});
+  assert.ok(typeof ol === 'object' && ol.name === 'ollama:qwen');
+  assert.match(String(makeProvider({ ...ok, provider: 'nope' }, {})), /openrouter or ollama/);
 });
 
 test('cli: full run edits a file and the check gates it', async () => {

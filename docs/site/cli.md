@@ -20,7 +20,7 @@ zrun release [path]
 zrun note <text>
 zrun brief <text|@file>
 zrun state
-zrun code "<task>" --model <m> [--check "<cmd>"] [--provider anthropic|openai] [--base-url U]
+zrun code "<task>" --model <m> [--check "<cmd>"] [--provider anthropic|openai|gemini|openrouter|ollama] [--base-url U]
 zrun setup [--yes]
 zrun config [show|get|set|review|tester|notify]  (--project for this project only)
 zrun tester <off|auto>

@@ -24,10 +24,10 @@ Goal: running several agents, zrun code among them, should be something you can 
 
 ## Then: a daily-use agent
 
-- **Terminal chat mode** for `zrun code`: steer a running agent, resume sessions, answer permissions inline.
-- **Models and providers.** An OpenRouter-style endpoint beside direct API keys, switching model mid-task, and per-role models. Whether a Claude or ChatGPT subscription may be used through a third-party tool depends on each provider's terms, so that path is *unverified* and not promised.
+- **Chat mode** *(first version shipped on the main line after 0.4, `zrun code --chat`)*: a prompt that keeps the conversation, steering while it works, permissions answered inline. Still to come: line editing and history. Switching model mid-chat works (`/model`, `/provider`).
+- **Models and providers.** OpenRouter and Ollama beside direct API keys and switching model mid-chat are in (`--provider`, `/model`); still to come are per-role models, fallbacks, aliases and a capability probe per model. Whether a Claude or ChatGPT subscription may be used through a third-party tool depends on each provider's terms, so that path is *unverified* and not promised.
 - **Editors.** The Agent Client Protocol (ACP) so zrun code runs inside Zed and JetBrains IDEs.
-- **Tools.** MCP over HTTP with OAuth and an MCP server mode, hooks you configure per project, language-server diagnostics fed back after edits, a stronger edit tool if the measurements say so.
+- **Tools.** MCP over HTTP with OAuth and an MCP server mode, hooks you configure per project, language-server diagnostics fed back after edits (a project check such as `tsc --noEmit` already runs after each edit with `--diagnose`), a stronger edit tool if the measurements say so.
 - **The app.** The web app grows toward projects, workspaces, threads, diffs, checks and pull requests in one place; a desktop shell later.
 
 ## Later
