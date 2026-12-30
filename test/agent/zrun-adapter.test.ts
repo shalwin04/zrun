@@ -149,3 +149,34 @@ test('with no daemon answers, start returns nothing and never throws', async () 
     d.close();
   }
 });
+
+test('with a scope, edits outside it are refused before they reach the daemon, edits inside go through; conflicts come back when the reservation is refused', async () => {
+  const d = await fakeDaemon((m, p) => {
+    if (m === 'register') return { token: 'tok4', label: 'zrun-code-4', sessionId: 's4' };
+    if (m === 'reserve_scope') return p.scope.includes('src/auth/') && !p.force ? { ok: false, conflicts: [{ kind: 'scope', with: 'claude#aaaa', path: 'src/auth/' }] } : { ok: true, scope: p.scope, conflicts: [] };
+    if (m === 'check_edit') return { allow: true };
+    return {};
+  });
+  try {
+    const s = await joinZrun('/work', { socket: d.socket });
+    if ('error' in s) throw new Error(s.error);
+    const refused = await s.reserve(['src/auth/']);
+    assert.equal(refused.ok, false);
+    assert.match(refused.text, /claude#aaaa reserved src\/auth\//);
+    // refused: no scope is set, so nothing is held to it
+    assert.equal(((await s.hooks.beforeTool!({ id: 'x', name: 'write', args: { path: 'anywhere.ts' } }, undefined)) as { action: string }).action, 'allow');
+
+    const ok = await s.reserve(['src/ui/', 'README.md']);
+    assert.equal(ok.ok, true);
+    const before = (path: string) => s.hooks.beforeTool!({ id: 'x', name: 'write', args: { path } }, undefined) as Promise<{ action: string; reason?: string }>;
+    assert.equal((await before('src/ui/button.ts')).action, 'allow');
+    assert.equal((await before('README.md')).action, 'allow');
+    const out = await before('src/server/index.ts');
+    assert.equal(out.action, 'deny');
+    assert.match(out.reason ?? '', /outside the scope you were given \(src\/ui\/, README\.md\)/);
+    assert.equal(d.calls.filter((c) => c.method === 'check_edit').length, 3, 'the denied edit never asked the daemon');
+    assert.equal(((await s.hooks.beforeTool!({ id: 'x', name: 'read', args: { path: 'src/server/index.ts' } }, undefined)) as { action: string }).action, 'allow', 'reading is not limited');
+  } finally {
+    d.close();
+  }
+});

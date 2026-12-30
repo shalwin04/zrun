@@ -148,3 +148,15 @@ test('term: opens a separate terminal unless --here, and falls back to attaching
   await startTerm(process.cwd(), ['claude'], eng, { here: true, open: () => ((called = true), true) });
   assert.equal(called, false);
 });
+
+test('spawn code: the pane command quotes every argument so a task with quotes, spaces and $ reaches zrun code intact', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { codeCommand, shellQuote } = await import('../../src/term/session.js');
+  const args = ['fix the "login" bug; it\'s $HOME related', '--scope', 'src/auth,tests/auth', '--check', 'npm test'];
+  const cmd = codeCommand('code-2', args);
+  assert.match(cmd, / run --workspace=code-2 code /);
+  assert.match(codeCommand(undefined, ['x']), / run code 'x'$/);
+  // run the quoted words through a real shell and compare what it hands over
+  const out = execFileSync('sh', ['-c', `printf '%s\\n' ${args.map(shellQuote).join(' ')}`], { encoding: 'utf8' }).split('\n').slice(0, -1);
+  assert.deepEqual(out, args);
+});

@@ -16,7 +16,8 @@ import { computeAttention } from '../board/attention.js';
 import { computePipeline, isLive } from '../board/pipeline.js';
 import type { BoardAgent, BoardState, Integration, Receipt } from '../board/types.js';
 import { execFile } from 'node:child_process';
-import { behindBase, currentBranch, listWorkspaces, syncWorkspace } from '../workspace/workspace.js';
+import { behindBase, currentBranch, listWorkspaces, pendingFiles, syncWorkspace } from '../workspace/workspace.js';
+import { inScope, parseScope, resolveScope, scopesOverlap, type ScopeConflict } from '../core/scope.js';
 import { spawnSync } from 'node:child_process';
 import { readUsage, transcriptSize, totalTokens, type TurnUsage } from '../core/usage.js';
 import { currentAutonomy, nearestAutonomy } from '../core/autonomy.js';
@@ -630,6 +631,31 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
       const ttl = typeof p.ttl_seconds === 'number' ? Math.min(p.ttl_seconds, 3600) * 1000 : undefined;
       return co.claim(s, str(p, 'pattern'), str(p, 'intent', false), ttl);
     },
+    /**
+     * Reserve paths for this agent before it starts, so two agents are not sent at the same files. Looks at what the others
+     * reserved, what they are editing now, and what unlanded workspaces have already changed (those would conflict at landing).
+     */
+    reserve_scope: (s, p) => {
+      const scope = resolveScope(s.root, parseScope(Array.isArray(p.scope) ? p.scope.filter((x: unknown): x is string => typeof x === 'string') : []));
+      if (!scope.length) throw new Error('scope is empty');
+      const conflicts: ScopeConflict[] = [];
+      for (const o of co.sessionsFor(s.projectId)) {
+        if (o.id === s.id || isHelper(o)) continue;
+        for (const [, theirs] of scopesOverlap(scope, o.scope ?? [])) conflicts.push({ kind: 'scope', with: sessionLabel(o), path: theirs });
+        for (const f of o.touched ?? []) if (inScope(scope, f)) conflicts.push({ kind: 'editing', with: sessionLabel(o), path: f });
+      }
+      const main = s.mainRoot ?? s.root;
+      for (const w of listWorkspaces(main)) {
+        if (w.name === s.workspace || (!w.ahead && !w.dirty)) continue;
+        for (const f of pendingFiles(main, w)) if (inScope(scope, f)) conflicts.push({ kind: 'unlanded', with: w.name, path: f });
+      }
+      const seen = new Set<string>();
+      const unique = conflicts.filter((c) => !seen.has(`${c.kind}|${c.with}|${c.path}`) && seen.add(`${c.kind}|${c.with}|${c.path}`)).slice(0, 20);
+      if (unique.length && p.force !== true) return { ok: false, conflicts: unique };
+      s.scope = scope;
+      emit(s.projectId, sessionLabel(s), `${sessionLabel(s)} reserved ${scope.join(', ')}${unique.length ? ' (overlaps ignored on request)' : ''}`);
+      return { ok: true, scope, conflicts: unique };
+    },
     release: (s, p) => ({ released: co.release(s, str(p, 'pattern', false) || undefined) }),
     list_agents: (s) => agentsView(s.projectId),
     note_add: (s, p) => {
@@ -719,6 +745,7 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
         }
       }
       const freed = co.releaseAuto(s);
+      s.scope = undefined; // the turn is over: the reservation goes with it
       const sv = store.getState(s.projectId);
       const mine = sv && sv.by === label && sv.at >= (s.turnStartedAt ?? 0) ? sv : null;
       const changed = s.touched ?? [];
@@ -950,6 +977,7 @@ export async function startDaemon(opts: { socket?: string; store?: Store; sweepM
         for (const o of others) {
           const bits = [`${o.phase ?? 'working'}`];
           if (o.task) bits.push(`asked: "${short(o.task, 160)}"`);
+          if (o.scope?.length) bits.push(`scope: ${o.scope.join(', ')}`);
           if (o.intent) bits.push(`plans: "${short(o.intent, 160)}"`);
           if (o.touched?.length) bits.push(`changed: ${o.touched.slice(-8).join(', ')}`);
           lines.push(`- ${sessionLabel(o)} (${bits.join('; ')})`);

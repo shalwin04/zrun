@@ -9,6 +9,8 @@ import { runLoop, VERIFY_PROMPT } from './core/loop.js';
 import { discoverSkills, skillRoots, skillsPrompt, skillTool } from './skills.js';
 import { loadMcpConfig, mcpPrompt, mcpTools, startMcp } from './mcp.js';
 import { delegateTool } from './tools/delegate.js';
+import { workerTool } from './tools/worker.js';
+import { detectDiagnose, diagnoseHooks } from './diagnose.js';
 import { chainHooks } from './core/permissions.js';
 import { createJsonIo, PROTOCOL_VERSION, type JsonIo } from './jsonio.js';
 import { createSandbox, type SandboxMode } from './sandbox/index.js';
@@ -31,11 +33,15 @@ export const CODE_HELP = `zrun code: a coding agent loop (API key; no subscripti
   --model <name>                model id (required unless ZRUN_CODE_MODEL is set)
   --base-url <url>              OpenAI-compatible endpoint (OpenRouter, Ollama, vLLM, Gemini compat...)
   --check "<command>"           the contract: the run only counts as passed when this exits 0
+  --diagnose <cmd|auto|off>     after each file change run a fast check (type check or compile) and show new problems at once (default auto: tsc, cargo check or go build when present)
   --verify                      before finishing, make the model re-check the task from the outside (one extra round)
   --resume <log|last>           continue a run from its log (add words after it to give the model a new instruction)
   --allow <kinds>               approve kinds of action up front instead of being asked: install, sudo, net, publish, delete, secrets, outside, or all
   --sandbox <off|auto|strict>   confine commands: writes only in the project, credentials hidden, network only to registries and git hosts (default auto: use it where available)
   --allow-net <hosts>           hosts reachable without asking, besides package registries and git hosts (comma list, or all)
+  --workers                     let the agent hand independent parts to workers: each edits in a git worktree of its own, inside a scope, and is merged back when the check passes (needs a git repository)
+  --scope <paths>               reserve files or folders (comma separated) before starting; refuses if others hold or have changed them, and edits outside them are refused (implies --zrun)
+  --force-scope                 start even if the scope overlaps other work
   --zrun                        join the zrun project session: file claims with other agents, their notes in tool results, run recorded on the board
   --json                        machine mode: events as JSON lines on stdout, answers and new instructions as JSON lines on stdin (see docs)
   --no-mcp                      do not start MCP servers from .zrun/mcp.json or .mcp.json
@@ -83,12 +89,16 @@ export interface CodeArgs {
   sandbox: SandboxMode;
   noSkills: boolean;
   noDelegate: boolean;
+  workers: boolean;
   noMcp: boolean;
   json: boolean;
   zrun: boolean;
+  scope: string[];
+  forceScope: boolean;
   allowNet: string[];
   baseline: boolean;
   verify: boolean;
+  diagnose?: string;
   noEnv: boolean;
   noStream: boolean;
   resume?: string;
@@ -98,7 +108,7 @@ export interface CodeArgs {
 }
 
 export function parseCodeArgs(argv: string[]): CodeArgs | string {
-  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, allow: [], sandbox: 'auto', noSkills: false, noDelegate: false, noMcp: false, json: false, zrun: false, allowNet: [], baseline: false, verify: false, noEnv: false, noStream: false, cwd: process.cwd() };
+  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, allow: [], sandbox: 'auto', noSkills: false, noDelegate: false, workers: false, noMcp: false, json: false, zrun: false, scope: [], forceScope: false, allowNet: [], baseline: false, verify: false, noEnv: false, noStream: false, cwd: process.cwd() };
   const num = (v: string | undefined, name: string): number | string => {
     const n = Number(v);
     return v !== undefined && Number.isFinite(n) && n >= 0 ? n : `${name} needs a non-negative number`;
@@ -116,6 +126,21 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
     }
     if (k === '--zrun') {
       a.zrun = true;
+      continue;
+    }
+    if (k === '--workers') {
+      a.workers = true;
+      continue;
+    }
+    if (k === '--scope') {
+      const v = argv[++i];
+      if (!v) return '--scope needs a path or folder (comma separated for several)';
+      a.scope.push(...v.split(',').map((x) => x.trim()).filter(Boolean));
+      a.zrun = true; // a reservation lives in the daemon
+      continue;
+    }
+    if (k === '--force-scope') {
+      a.forceScope = true;
       continue;
     }
     if (k === '--json') {
@@ -157,6 +182,7 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
       case '--model': a.model = v; break;
       case '--base-url': a.baseUrl = v; break;
       case '--check': a.check = v; break;
+      case '--diagnose': a.diagnose = v; break;
       case '--cwd': a.cwd = path.resolve(v); break;
       case '--log': a.log = path.resolve(v); break;
       case '--allow': {
@@ -456,8 +482,20 @@ export async function runCode(argv: string[], io0: { out: (s: string) => void; e
       return 2;
     }
     io.err(`joined zrun as ${zs.label}\n`);
+    if (a.scope.length) {
+      const r = await zs.reserve(a.scope, a.forceScope);
+      if (!r.ok) {
+        io.err(`zrun code: not starting; the scope overlaps with other work:\n${r.text.split('\n').map((l) => `  ${l}`).join('\n')}\nPick other paths, wait for them to land, or run again with --force-scope.\n`);
+        await zs.end();
+        return 3;
+      }
+      io.err(`scope: ${a.scope.join(', ')}${r.conflicts.length ? ' (overlaps ignored: --force-scope)' : ''}\n`);
+    }
   }
-  const hooks = chainHooks(zs && !('error' in zs) ? zs.hooks : undefined, defaultPolicy({ root: a.cwd, allow: a.allow, hosts: a.allowNet, allowOutside: a.allowOutside }));
+  const diagCmd = a.diagnose === 'off' ? undefined : a.diagnose && a.diagnose !== 'auto' ? a.diagnose : detectDiagnose(a.cwd);
+  const diag = diagCmd ? diagnoseHooks({ cmd: diagCmd, cwd: a.cwd, note: (m) => io.err(m) }) : undefined;
+  if (diag) await diag.prime();
+  const hooks = chainHooks(zs && !('error' in zs) ? zs.hooks : undefined, diag, defaultPolicy({ root: a.cwd, allow: a.allow, hosts: a.allowNet, allowOutside: a.allowOutside }));
   const baseAsk = io.ask ?? (process.stdin.isTTY ? ttyAsker(io.err) : undefined);
   // under zrun the board shows the question while it waits
   const ask: typeof baseAsk = baseAsk && zs && !('error' in zs)
@@ -481,6 +519,7 @@ export async function runCode(argv: string[], io0: { out: (s: string) => void; e
       ...defaultTools(notes, { plan, sandbox: sb.sandbox }),
       ...(skills.length ? [skillTool(skills)] : []),
       ...(mcp.clients.length ? mcpTools(mcp) : []),
+      ...(a.workers ? [workerTool({ provider, root: a.cwd, sandbox: sb.sandbox, hooks, ask, signal: ctl.signal, log: sink, allowOutside: a.allowOutside, gate: a.check ? (dir) => contractGate(a.check!, dir) : undefined, extraTools: skills.length ? [skillTool(skills)] : [] })] : []),
       ...(a.noDelegate ? [] : [delegateTool({ provider, root: a.cwd, hooks, ask, signal: ctl.signal, log: sink, allowOutside: a.allowOutside, extraTools: skills.length ? [skillTool(skills)] : [] })]),
     ],
     hooks,

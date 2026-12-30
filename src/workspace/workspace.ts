@@ -30,6 +30,18 @@ export interface WorkspaceInfo {
   ahead: number;
 }
 
+/** Files a workspace has changed and not landed yet: committed on its branch since the base, plus uncommitted. Paths are relative to the repo root. */
+export function pendingFiles(main: string, w: WorkspaceInfo): string[] {
+  const base = currentBranch(main);
+  const files = new Set<string>();
+  if (base && w.ahead) for (const f of tryGit(main, ['diff', '--name-only', `${base}...${w.branch}`]).out.split('\n')) if (f) files.add(f);
+  for (const l of tryGit(w.dir, ['status', '--porcelain']).out.split('\n')) {
+    const f = l.slice(3).replace(/^"|"$/g, '').split(' -> ').pop();
+    if (f) files.add(f);
+  }
+  return [...files];
+}
+
 export function currentBranch(main: string): string | undefined {
   const r = tryGit(main, ['symbolic-ref', '--short', 'HEAD']);
   return r.ok ? r.out : undefined;
