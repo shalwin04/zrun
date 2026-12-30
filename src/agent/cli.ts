@@ -36,6 +36,8 @@ export const CODE_HELP = `zrun code: a coding agent loop (API key; no subscripti
   --allow <kinds>               approve kinds of action up front instead of being asked: install, sudo, net, publish, delete, secrets, outside, or all
   --sandbox <off|auto|strict>   confine commands: writes only in the project, credentials hidden, network only to registries and git hosts (default auto: use it where available)
   --allow-net <hosts>           hosts reachable without asking, besides package registries and git hosts (comma list, or all)
+  --scope <paths>               reserve files or folders (comma separated) before starting; refuses if others hold or have changed them, and edits outside them are refused (implies --zrun)
+  --force-scope                 start even if the scope overlaps other work
   --zrun                        join the zrun project session: file claims with other agents, their notes in tool results, run recorded on the board
   --json                        machine mode: events as JSON lines on stdout, answers and new instructions as JSON lines on stdin (see docs)
   --no-mcp                      do not start MCP servers from .zrun/mcp.json or .mcp.json
@@ -86,6 +88,8 @@ export interface CodeArgs {
   noMcp: boolean;
   json: boolean;
   zrun: boolean;
+  scope: string[];
+  forceScope: boolean;
   allowNet: string[];
   baseline: boolean;
   verify: boolean;
@@ -98,7 +102,7 @@ export interface CodeArgs {
 }
 
 export function parseCodeArgs(argv: string[]): CodeArgs | string {
-  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, allow: [], sandbox: 'auto', noSkills: false, noDelegate: false, noMcp: false, json: false, zrun: false, allowNet: [], baseline: false, verify: false, noEnv: false, noStream: false, cwd: process.cwd() };
+  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, allow: [], sandbox: 'auto', noSkills: false, noDelegate: false, noMcp: false, json: false, zrun: false, scope: [], forceScope: false, allowNet: [], baseline: false, verify: false, noEnv: false, noStream: false, cwd: process.cwd() };
   const num = (v: string | undefined, name: string): number | string => {
     const n = Number(v);
     return v !== undefined && Number.isFinite(n) && n >= 0 ? n : `${name} needs a non-negative number`;
@@ -116,6 +120,17 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
     }
     if (k === '--zrun') {
       a.zrun = true;
+      continue;
+    }
+    if (k === '--scope') {
+      const v = argv[++i];
+      if (!v) return '--scope needs a path or folder (comma separated for several)';
+      a.scope.push(...v.split(',').map((x) => x.trim()).filter(Boolean));
+      a.zrun = true; // a reservation lives in the daemon
+      continue;
+    }
+    if (k === '--force-scope') {
+      a.forceScope = true;
       continue;
     }
     if (k === '--json') {
@@ -456,6 +471,15 @@ export async function runCode(argv: string[], io0: { out: (s: string) => void; e
       return 2;
     }
     io.err(`joined zrun as ${zs.label}\n`);
+    if (a.scope.length) {
+      const r = await zs.reserve(a.scope, a.forceScope);
+      if (!r.ok) {
+        io.err(`zrun code: not starting; the scope overlaps with other work:\n${r.text.split('\n').map((l) => `  ${l}`).join('\n')}\nPick other paths, wait for them to land, or run again with --force-scope.\n`);
+        await zs.end();
+        return 3;
+      }
+      io.err(`scope: ${a.scope.join(', ')}${r.conflicts.length ? ' (overlaps ignored: --force-scope)' : ''}\n`);
+    }
   }
   const hooks = chainHooks(zs && !('error' in zs) ? zs.hooks : undefined, defaultPolicy({ root: a.cwd, allow: a.allow, hosts: a.allowNet, allowOutside: a.allowOutside }));
   const baseAsk = io.ask ?? (process.stdin.isTTY ? ttyAsker(io.err) : undefined);

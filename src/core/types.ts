@@ -25,6 +25,8 @@ export interface Session {
   pane?: { socket: string; id: string };
   /** Agent output currently looks like it is waiting for a yes/no or Enter. */
   waiting?: boolean;
+  /** Paths (files or folders ending in /) this agent reserved at dispatch; the others are told, and it is held to them. */
+  scope?: string[];
   /** A self-reporting agent (zrun code) is asking the developer this right now; shown on the board as waiting. */
   asking?: string;
   /** Highest activity-event number this agent has been shown. */

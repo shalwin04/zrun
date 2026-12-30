@@ -42,7 +42,7 @@ export function patternMatches(pattern: string, rel: string): boolean {
   return p.endsWith('/') ? rel.startsWith(p) : rel === p;
 }
 
-function overlaps(a: string, b: string): boolean {
+export function overlaps(a: string, b: string): boolean {
   return patternMatches(a, b) || patternMatches(b, a);
 }
 
