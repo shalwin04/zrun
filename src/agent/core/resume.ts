@@ -59,6 +59,10 @@ export function stateFromLog(events: AgentEvent[], verifyPrompt: string, cap = 8
       messages.push({ role: 'tool', callId: e.call.id, name: e.call.name, text: e.text, isError: e.isError });
       if (!e.isError && e.call.name === 'note' && typeof e.call.args.text === 'string') notes.push(e.call.args.text);
       if (!e.isError && e.call.name === 'todo') plan = parsePlan(e.call.args.items) ?? plan;
+    } else if (e.kind === 'start' && e !== start) {
+      // a later turn of a chat
+      close();
+      messages.push({ role: 'user', text: e.task });
     } else if (e.kind === 'verify') {
       close();
       messages.push({ role: 'user', text: verifyPrompt });

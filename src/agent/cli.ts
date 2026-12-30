@@ -5,11 +5,12 @@ import { dataDir } from '../core/paths.js';
 import { anthropicProvider } from './providers/anthropic.js';
 import { openaiProvider } from './providers/openai.js';
 import { jsonlSink, readEvents, type AgentEvent, type Breakdown } from './core/log.js';
-import { runLoop, VERIFY_PROMPT } from './core/loop.js';
+import { runLoop, VERIFY_PROMPT, type RunResult } from './core/loop.js';
 import { discoverSkills, skillRoots, skillsPrompt, skillTool } from './skills.js';
 import { loadMcpConfig, mcpPrompt, mcpTools, startMcp } from './mcp.js';
 import { delegateTool } from './tools/delegate.js';
 import { workerTool } from './tools/worker.js';
+import { hubAsker, lineHub, CHAT_HELP, steerLines, type LineHub } from './chat.js';
 import { detectDiagnose, diagnoseHooks } from './diagnose.js';
 import { chainHooks } from './core/permissions.js';
 import { createJsonIo, PROTOCOL_VERSION, type JsonIo } from './jsonio.js';
@@ -19,7 +20,7 @@ import readline from 'node:readline';
 import { stateFromLog, type PlanItem, type ResumeState } from './core/resume.js';
 import { defaultTools } from './tools/index.js';
 import { envBlock, snapshotEnv } from './env.js';
-import { costOf, parsePrice, totalTokens, type Delta, type Price, type Provider } from './core/types.js';
+import { costOf, parsePrice, totalTokens, type Delta, type Message, type Price, type Provider } from './core/types.js';
 import { killAllChildren } from './tools/shell.js';
 
 export const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai';
@@ -33,6 +34,7 @@ export const CODE_HELP = `zrun code: a coding agent loop (API key; no subscripti
   --model <name>                model id (required unless ZRUN_CODE_MODEL is set)
   --base-url <url>              OpenAI-compatible endpoint (OpenRouter, Ollama, vLLM, Gemini compat...)
   --check "<command>"           the contract: the run only counts as passed when this exits 0
+  --chat                        keep going after the first answer: type the next message at the prompt, add messages while it works, answer permission questions inline (no task needed)
   --diagnose <cmd|auto|off>     after each file change run a fast check (type check or compile) and show new problems at once (default auto: tsc, cargo check or go build when present)
   --verify                      before finishing, make the model re-check the task from the outside (one extra round)
   --resume <log|last>           continue a run from its log (add words after it to give the model a new instruction)
@@ -99,6 +101,7 @@ export interface CodeArgs {
   baseline: boolean;
   verify: boolean;
   diagnose?: string;
+  chat: boolean;
   noEnv: boolean;
   noStream: boolean;
   resume?: string;
@@ -108,7 +111,7 @@ export interface CodeArgs {
 }
 
 export function parseCodeArgs(argv: string[]): CodeArgs | string {
-  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, allow: [], sandbox: 'auto', noSkills: false, noDelegate: false, workers: false, noMcp: false, json: false, zrun: false, scope: [], forceScope: false, allowNet: [], baseline: false, verify: false, noEnv: false, noStream: false, cwd: process.cwd() };
+  const a: CodeArgs = { task: '', maxCalls: 60, maxTokens: 2_000_000, maxMinutes: 30, context: 60_000, maxCost: 0, allowOutside: false, allow: [], sandbox: 'auto', noSkills: false, noDelegate: false, workers: false, noMcp: false, json: false, zrun: false, scope: [], forceScope: false, allowNet: [], baseline: false, verify: false, chat: false, noEnv: false, noStream: false, cwd: process.cwd() };
   const num = (v: string | undefined, name: string): number | string => {
     const n = Number(v);
     return v !== undefined && Number.isFinite(n) && n >= 0 ? n : `${name} needs a non-negative number`;
@@ -167,6 +170,10 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
       a.noEnv = true;
       continue;
     }
+    if (k === '--chat') {
+      a.chat = true;
+      continue;
+    }
     if (k === '--verify') {
       a.verify = true;
       continue;
@@ -210,7 +217,8 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
     }
   }
   a.task = rest.join(' ').trim();
-  if (!a.task && !a.resume) return 'a task is required';
+  if (!a.task && !a.resume && !a.chat) return 'a task is required (or --chat)';
+  if (a.chat && a.json) return '--chat is for people; use --json to drive zrun code from a program';
   if (a.maxCost && !a.price) return '--max-cost needs --price';
   if (a.baseline && !a.check) return '--baseline needs --check';
   return a;
@@ -390,7 +398,7 @@ export async function runCode(argv: string[], io0: { out: (s: string) => void; e
     io.err(`zrun code: ${a.cwd} does not exist\n`);
     return 2;
   }
-  const ctl = new AbortController();
+  let ctl = new AbortController();
   let jio: JsonIo | undefined;
   if (a.json) {
     // machine mode: nothing for people on stdout/stderr; every note becomes an event
@@ -422,7 +430,7 @@ export async function runCode(argv: string[], io0: { out: (s: string) => void; e
   }
   let task = a.task;
   let baselineRun: ContractRun | undefined;
-  if (a.check && !resumed) {
+  if (a.check && !resumed && !a.chat) {
     // run the contract once before any work: a contract that cannot pass is worth knowing about before 20 model calls are spent
     baselineRun = await runContract(a.check, a.cwd);
     if (baselineRun.code === 0) io.err(`note: \`${a.check}\` already passes before any change; the task may need a failing check first\n`);
@@ -433,7 +441,12 @@ export async function runCode(argv: string[], io0: { out: (s: string) => void; e
     }
   }
   if (resumed) task = resumed.task;
-  else if (!a.noEnv) task = `${task}\n\n${envBlock(await snapshotEnv(a.cwd))}`;
+  let chatEnv = '';
+  if (!resumed && !a.noEnv) {
+    const eb = envBlock(await snapshotEnv(a.cwd));
+    if (a.chat && !a.task) chatEnv = eb;
+    else task = `${task}\n\n${eb}`;
+  }
   // inside a throwaway container (--allow-outside) the container is the sandbox
   const sb = await createSandbox({ mode: a.allowOutside ? 'off' : a.sandbox, hosts: a.allowNet });
   if (sb.error) {
@@ -447,7 +460,13 @@ export async function runCode(argv: string[], io0: { out: (s: string) => void; e
   const t0 = Date.now();
   // first Ctrl-C stops cleanly (running commands are killed, the receipt prints); a second one quits at once
   let presses = 0;
+  let running = false;
+  let hub: LineHub | undefined;
   const onSigint = () => {
+    if (hub && !running) {
+      hub.close(); // at the chat prompt: leave
+      return;
+    }
     if (++presses === 1) {
       io.err('\nstopping... (press Ctrl-C again to quit immediately)\n');
       ctl.abort();
@@ -496,7 +515,8 @@ export async function runCode(argv: string[], io0: { out: (s: string) => void; e
   const diag = diagCmd ? diagnoseHooks({ cmd: diagCmd, cwd: a.cwd, note: (m) => io.err(m) }) : undefined;
   if (diag) await diag.prime();
   const hooks = chainHooks(zs && !('error' in zs) ? zs.hooks : undefined, diag, defaultPolicy({ root: a.cwd, allow: a.allow, hosts: a.allowNet, allowOutside: a.allowOutside }));
-  const baseAsk = io.ask ?? (process.stdin.isTTY ? ttyAsker(io.err) : undefined);
+  if (a.chat) hub = lineHub(io0.input ?? process.stdin);
+  const baseAsk = io.ask ?? (hub ? hubAsker(hub, io.err) : process.stdin.isTTY ? ttyAsker(io.err) : undefined);
   // under zrun the board shows the question while it waits
   const ask: typeof baseAsk = baseAsk && zs && !('error' in zs)
     ? async (q) => {
@@ -509,11 +529,76 @@ export async function runCode(argv: string[], io0: { out: (s: string) => void; e
       }
     : baseAsk;
   // the daemon records the task as this turn's prompt (checkpoint, board row, others are told) and says what the other agents are doing
-  const teamContext = zs && !('error' in zs) ? await zs.start(a.task) : '';
+  const teamContext = zs && !('error' in zs) && !a.chat ? await zs.start(a.task) : '';
   if (teamContext) task = `${task}\n\n${teamContext}`;
   const fileSink = jsonlSink(logFile);
   const sink = jio ? (e: AgentEvent) => { fileSink(e); jio!.fromLog(e); } : fileSink;
-  const r = await runLoop({
+  // chat: one runLoop per message, the conversation carried from turn to turn; lines typed while it works are read by the loop at its next step
+  const chatLoop = async (h: LineHub): Promise<number> => {
+    let history: Message[] | undefined = resumed?.messages;
+    const lastMsg = history?.[history.length - 1];
+    if (history && !a.task && lastMsg?.role === 'user' && /^Continue with the task from where you stopped/.test(lastMsg.text)) history = history.slice(0, -1);
+    const total = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    let calls = 0;
+    let envPending = chatEnv;
+    const turn = async (text: string, resumedHistory?: Message[], label = text) => {
+      let t = text;
+      if (envPending) {
+        t = `${t}\n\n${envPending}`;
+        envPending = '';
+      }
+      if (zs && !('error' in zs)) {
+        const tc = await zs.start(label);
+        if (tc) t = `${t}\n\n${tc}`;
+      }
+      const initial = resumedHistory ?? (history ? [...history, { role: 'user' as const, text: t }] : undefined);
+      ctl = new AbortController();
+      presses = 0;
+      running = true;
+      midLine = false;
+      const t1 = Date.now();
+      let res: RunResult;
+      try {
+        res = await runTurn(t, initial);
+      } finally {
+        running = false;
+      }
+      if (midLine) io.err('\n');
+      history = res.messages;
+      for (const k of ['input', 'output', 'cacheRead', 'cacheWrite'] as const) total[k] += res.usage[k];
+      calls += res.calls;
+      if (zs && !('error' in zs)) await zs.end();
+      if (a.noStream) {
+        const last = [...res.messages].reverse().find((m) => m.role === 'assistant' && m.text);
+        if (last && last.role === 'assistant' && last.text) io.out(`${last.text}\n`);
+      }
+      const u = res.usage;
+      io.err(`\n${res.ending}${res.reason ? ` (${res.reason})` : ''} · ${res.calls} calls · ${Math.round((Date.now() - t1) / 1000)}s · tokens in ${u.input} out ${u.output}${a.price ? ` · $${costOf(u, a.price).toFixed(4)}` : ''}\n`);
+    };
+    io.err('chat: type a message; /help lists the commands\n');
+    if (a.task && !history) await turn(task, undefined, a.task);
+    else if (a.task && history) await turn(a.task, history);
+    for (;;) {
+      io.err('\n> ');
+      const l = await h.next();
+      if (l === null) break;
+      const t = l.trim();
+      if (!t) continue;
+      if (t === '/exit' || t === '/quit') break;
+      if (t === '/help') io.err(CHAT_HELP);
+      else if (t === '/new') {
+        history = undefined;
+        notes.length = 0;
+        plan.length = 0;
+        envPending = chatEnv;
+        io.err('conversation cleared\n');
+      } else if (t === '/cost') io.err(`tokens in ${total.input} out ${total.output} cache-read ${total.cacheRead} · ${calls} calls${a.price ? ` · $${costOf(total, a.price).toFixed(4)}` : ''}\n`);
+      else if (t === '/log') io.err(`${logFile}\n`);
+      else await turn(t);
+    }
+    return 0;
+  };
+  const runTurn = (task: string, initial: Message[] | undefined, from?: string): Promise<RunResult> => runLoop({
     provider,
     tools: [
       ...defaultTools(notes, { plan, sandbox: sb.sandbox }),
@@ -526,8 +611,8 @@ export async function runCode(argv: string[], io0: { out: (s: string) => void; e
     ask,
     notes,
     plan,
-    initial: resumed?.messages,
-    resumedFrom: a.resume,
+    initial,
+    resumedFrom: from,
     system: [SYSTEM_PROMPT, skillsPrompt(skills), mcpPrompt(mcp), a.system].filter(Boolean).join('\n\n'),
     task,
     root: a.cwd,
@@ -538,10 +623,20 @@ export async function runCode(argv: string[], io0: { out: (s: string) => void; e
     context: a.context ? { softTokens: a.context, keepRecent: 12 } : undefined,
     gate: a.check ? contractGate(a.check, a.cwd, a.baseline ? baselineRun : undefined) : undefined,
     log: sink,
-    inbox: jio?.inbox,
+    inbox: jio?.inbox ?? (hub ? () => steerLines(hub!.drain(), () => ctl.abort()) : undefined),
     signal: ctl.signal,
     onDelta,
   });
+  if (hub) {
+    const h = hub;
+    const code = await chatLoop(h);
+    h.close();
+    process.off('SIGINT', onSigint);
+    sb.sandbox?.close();
+    io.err(`\nbye · log: ${logFile}\n`);
+    return code;
+  }
+  const r = await runTurn(task, resumed?.messages, a.resume);
   process.off('SIGINT', onSigint);
   sb.sandbox?.close();
   if (zs && !('error' in zs)) await zs.end();

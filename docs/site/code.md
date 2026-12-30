@@ -47,6 +47,7 @@ Keys come from the environment only: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEM
 | `--model` | model id (or set `ZRUN_CODE_MODEL`) |
 | `--base-url` | OpenAI-compatible endpoint |
 | `--check` | contract command, exit 0 = passed |
+| `--chat` | keep going after the first answer: a `>` prompt for the next message, no task needed. Lines typed while the agent works are added at its next step; `/stop` or Ctrl-C stops the turn (Ctrl-C at the prompt exits); permission questions are answered at the prompt; `/new`, `/cost`, `/log`, `/help`, `/exit`. With `--resume` the old conversation is the start. Not with `--json` |
 | `--diagnose <cmd\|auto\|off>` | after each file change, run a fast check and show the model only the problems that are new since the run started. `auto` (the default) picks `tsc --noEmit` (needs a local `node_modules/.bin/tsc`), `cargo check` or `go build ./...`. A check slower than 30 s switches itself off for the run |
 | `--verify` | before finishing, the model re-checks the task from the outside (one extra round of calls) |
 | `--baseline` | if `--check` already fails before the run, pass when it fails no worse (same failures, nothing new) |

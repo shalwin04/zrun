@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`zrun code --chat`.** A chat mode: no task needed, a `>` prompt, and the conversation carries from message to message. Type while the agent works to add a message it reads at its next step, `/stop` (or Ctrl-C) to stop the turn, answer permission questions at the same prompt; `/new`, `/cost`, `/log`, `/help`, `/exit`. Works with `--resume`, `--zrun` (each message is one turn on the board) and `--check` (the check runs after every turn). Line-based for now: no cursor editing or history.
 - **`--diagnose`.** After each successful write, replace or edit, `zrun code` runs a fast project check (`tsc --noEmit`, `cargo check` or `go build`, picked automatically when installed; or your own command) and appends the problems that are new since the run started to the tool result, so type and compile errors are fixed in the next step rather than found by the test run. Problems that already existed are not shown; a check slower than 30 s turns itself off. Workers do not use it yet.
 - **`--workers`.** A `worker` tool: independent parts of a task run as sub-agents that edit in a git worktree of their own, inside a scope, up to 3 at once. A worker's work is merged into the parent's tree when the contract passes and it changed nothing outside its scope (shell commands included); otherwise its branch is kept and the reason is reported. Early and unmeasured.
 - **`zrun spawn code "<task>"`.** Opens `zrun code` as a builder in its own workspace in a new pane.

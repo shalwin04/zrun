@@ -112,7 +112,8 @@ test('context: stage 1 stubs old output, stage 2 builds a ledger and keeps pairi
 test('cli: arg parsing and provider selection', () => {
   const a = parseCodeArgs(['fix', 'the', 'bug', '--model', 'm', '--check', 'npm test', '--max-calls', '5']);
   assert.ok(typeof a !== 'string' && a.task === 'fix the bug' && a.check === 'npm test' && a.maxCalls === 5);
-  assert.equal(parseCodeArgs(['--model', 'm']), 'a task is required');
+  assert.match(parseCodeArgs(['--model', 'm']) as string, /^a task is required/);
+  assert.equal(typeof parseCodeArgs(['--model', 'm', '--chat']), 'object');
   assert.match(String(parseCodeArgs(['x', '--nope', '1'])), /unknown option/);
   const v = parseCodeArgs(['t', '--model', 'm', '--verify']);
   assert.ok(typeof v !== 'string' && v.verify === true);
