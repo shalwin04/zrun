@@ -30,7 +30,7 @@ export const CODE_HELP = `zrun code: a coding agent loop (API key; no subscripti
   zrun code "<task>" [options]
   zrun code inspect <log>       show what a run did, call by call (newest log: zrun code inspect last)
 
-  --provider anthropic|openai|gemini   default: anthropic if ANTHROPIC_API_KEY is set, else gemini if GEMINI_API_KEY is set, else openai
+  --provider anthropic|openai|gemini|openrouter|ollama   default: anthropic if ANTHROPIC_API_KEY is set, else gemini if GEMINI_API_KEY is set, else openrouter if only OPENROUTER_API_KEY is set, else openai
   --model <name>                model id (required unless ZRUN_CODE_MODEL is set)
   --base-url <url>              OpenAI-compatible endpoint (OpenRouter, Ollama, vLLM, Gemini compat...)
   --check "<command>"           the contract: the run only counts as passed when this exits 0
@@ -224,11 +224,14 @@ export function parseCodeArgs(argv: string[]): CodeArgs | string {
   return a;
 }
 
+export const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
+export const OLLAMA_BASE_URL = 'http://localhost:11434/v1';
+
 export function makeProvider(a: CodeArgs, env: NodeJS.ProcessEnv = process.env): Provider | string {
   const model = a.model ?? env.ZRUN_CODE_MODEL;
   if (!model) return 'a model is required (--model or ZRUN_CODE_MODEL)';
   const geminiKey = env.GEMINI_API_KEY ?? env.GOOGLE_API_KEY;
-  const which = a.provider ?? (env.ANTHROPIC_API_KEY ? 'anthropic' : geminiKey ? 'gemini' : 'openai');
+  const which = a.provider ?? (env.ANTHROPIC_API_KEY ? 'anthropic' : geminiKey ? 'gemini' : env.OPENROUTER_API_KEY && !env.OPENAI_API_KEY && !env.ZRUN_API_KEY ? 'openrouter' : 'openai');
   if (which === 'anthropic') {
     const apiKey = env.ZRUN_API_KEY ?? env.ANTHROPIC_API_KEY;
     return apiKey ? anthropicProvider({ apiKey, model, baseUrl: a.baseUrl, stream: !a.noStream }) : 'set ANTHROPIC_API_KEY (or ZRUN_API_KEY)';
@@ -243,7 +246,16 @@ export function makeProvider(a: CodeArgs, env: NodeJS.ProcessEnv = process.env):
     const apiKey = env.ZRUN_API_KEY ?? geminiKey;
     return apiKey ? openaiProvider({ apiKey, model, baseUrl: a.baseUrl ?? GEMINI_BASE_URL, stream: !a.noStream }) : 'set GEMINI_API_KEY (or GOOGLE_API_KEY, or ZRUN_API_KEY)';
   }
-  return `unknown provider "${which}" (anthropic, openai or gemini)`;
+  if (which === 'openrouter') {
+    // one key, many models (model ids look like anthropic/claude-sonnet-4 or openai/gpt-4o); an OpenAI-compatible endpoint
+    const apiKey = env.ZRUN_API_KEY ?? env.OPENROUTER_API_KEY;
+    return apiKey ? { ...openaiProvider({ apiKey, model, baseUrl: a.baseUrl ?? OPENROUTER_BASE_URL, stream: !a.noStream }), name: `openrouter:${model}` } : 'set OPENROUTER_API_KEY (or ZRUN_API_KEY)';
+  }
+  if (which === 'ollama') {
+    // a local model server: no key
+    return { ...openaiProvider({ apiKey: env.ZRUN_API_KEY, model, baseUrl: a.baseUrl ?? OLLAMA_BASE_URL, stream: !a.noStream }), name: `ollama:${model}` };
+  }
+  return `unknown provider "${which}" (anthropic, openai, gemini, openrouter or ollama)`;
 }
 
 export interface ContractRun {
@@ -389,11 +401,12 @@ export async function runCode(argv: string[], io0: { out: (s: string) => void; e
     io.err(`zrun code: ${a}\n`);
     return 2;
   }
-  const provider = makeProvider(a, env);
-  if (typeof provider === 'string') {
-    io.err(`zrun code: ${provider}\n`);
+  const first = makeProvider(a, env);
+  if (typeof first === 'string') {
+    io.err(`zrun code: ${first}\n`);
     return 2;
   }
+  let provider: Provider = first;
   if (!fs.existsSync(a.cwd)) {
     io.err(`zrun code: ${a.cwd} does not exist\n`);
     return 2;
@@ -594,6 +607,29 @@ export async function runCode(argv: string[], io0: { out: (s: string) => void; e
         io.err('conversation cleared\n');
       } else if (t === '/cost') io.err(`tokens in ${total.input} out ${total.output} cache-read ${total.cacheRead} · ${calls} calls${a.price ? ` · $${costOf(total, a.price).toFixed(4)}` : ''}\n`);
       else if (t === '/log') io.err(`${logFile}\n`);
+      else if (t === '/model' || t.startsWith('/model ') || t === '/provider' || t.startsWith('/provider ') || t.startsWith('/price ')) {
+        const [cmd, ...words] = t.split(/\s+/);
+        if (cmd === '/price') {
+          const p = parsePrice(words[0] ?? '');
+          if (typeof p === 'string') io.err(`${p}\n`);
+          else {
+            a.price = p;
+            io.err(`price set: ${words[0]} (per million tokens: input,output)\n`);
+          }
+        } else if (!words.length) io.err(`${provider.name}\n`);
+        else {
+          const next: CodeArgs = cmd === '/provider' ? { ...a, provider: words[0], model: words[1] ?? a.model, baseUrl: undefined } : { ...a, model: words.join(' ') };
+          const np = makeProvider(next, env);
+          if (typeof np === 'string') io.err(`not switched: ${np}\n`);
+          else {
+            const changed = np.name !== provider.name;
+            Object.assign(a, { provider: next.provider, model: next.model, baseUrl: next.baseUrl });
+            provider = np;
+            if (history && changed) history = history.map((m) => (m.role === 'assistant' && m.calls ? { ...m, calls: m.calls.map(({ meta: _meta, ...c }) => c) } : m));
+            io.err(`now using ${provider.name}${changed && history?.length ? ' (the conversation carries over; provider-specific data was dropped from it)' : ''}${a.price ? '; the price is still the one set before, change it with /price in,out' : ''}\n`);
+          }
+        }
+      }
       else await turn(t);
     }
     return 0;

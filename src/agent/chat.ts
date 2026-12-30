@@ -55,7 +55,7 @@ export function hubAsker(hub: LineHub, err: (s: string) => void) {
   };
 }
 
-export const CHAT_HELP = `commands: /help  /new (forget the conversation)  /cost  /log  /exit
+export const CHAT_HELP = `commands: /help  /new (forget the conversation)  /model <name>  /provider <name> [model]  /price in,out  /cost  /log  /exit
 while the agent works: type to add a message it reads at its next step; /stop stops the turn; Ctrl-C stops the turn (at the prompt it exits)\n`;
 
 /** What a line typed while the agent works means: a message for it, or /stop. Blank lines are dropped. */

@@ -126,6 +126,17 @@ test('cli: arg parsing and provider selection', () => {
   assert.equal(typeof makeProvider({ ...ok, provider: 'gemini' }, { GOOGLE_API_KEY: 'g' }), 'object');
   assert.match(String(makeProvider({ ...ok, provider: 'gemini' }, {})), /GEMINI_API_KEY/);
   assert.match(String(makeProvider({ ...ok, model: undefined }, { ANTHROPIC_API_KEY: 'k' })), /model is required/);
+  // OpenRouter and Ollama
+  const or = makeProvider({ ...ok, provider: 'openrouter', model: 'anthropic/claude-x' }, { OPENROUTER_API_KEY: 'k' });
+  assert.ok(typeof or === 'object' && or.name === 'openrouter:anthropic/claude-x');
+  assert.match(String(makeProvider({ ...ok, provider: 'openrouter' }, {})), /OPENROUTER_API_KEY/);
+  const auto = makeProvider(ok, { OPENROUTER_API_KEY: 'k' });
+  assert.ok(typeof auto === 'object' && auto.name === 'openrouter:m'); // only an OpenRouter key: use it
+  const both = makeProvider(ok, { OPENROUTER_API_KEY: 'k', OPENAI_API_KEY: 'o' });
+  assert.ok(typeof both === 'object' && both.name === 'openai:m'); // an OpenAI key present: openai stays the default
+  const ol = makeProvider({ ...ok, provider: 'ollama', model: 'qwen' }, {});
+  assert.ok(typeof ol === 'object' && ol.name === 'ollama:qwen');
+  assert.match(String(makeProvider({ ...ok, provider: 'nope' }, {})), /openrouter or ollama/);
 });
 
 test('cli: full run edits a file and the check gates it', async () => {

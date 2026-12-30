@@ -22,4 +22,5 @@ description: Variables zrun reads and sets.
 | ZRUN_SITE | this machine's name in shared claims (default `user@hostname`); other machines label your claims with this name |
 | ZRUN_API_KEY | API key for `zrun code` with any provider or endpoint (overrides `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`) |
 | ZRUN_CODE_MODEL | default model for `zrun code` when `--model` is not given |
+| OPENROUTER_API_KEY | API key for `zrun code --provider openrouter` |
 | GEMINI_API_KEY | API key for `zrun code --provider gemini` (`GOOGLE_API_KEY` also works) |

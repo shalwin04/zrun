@@ -14,7 +14,7 @@ const bash = (command: string): Msg => ({ content: null, tool_calls: [{ id: `c${
 
 /** A model server that answers from a script and keeps what it was sent. */
 async function model(script: Msg[]) {
-  const bodies: Array<{ messages: Array<{ role: string; content?: unknown }> }> = [];
+  const bodies: Array<{ model?: string; messages: Array<{ role: string; content?: unknown }> }> = [];
   let n = 0;
   const srv = http.createServer((q, res) => {
     let b = '';
@@ -139,4 +139,30 @@ test('lineHub: fresh() ignores lines that were already waiting; steerLines drops
   assert.equal(stopped, 1);
   h.close();
   assert.equal(await h.next(), null);
+});
+
+test('chat: /model and /provider switch the model between messages and keep the conversation', async () => {
+  const m = await model([{ content: 'one' }, { content: 'two' }, { content: 'three' }]);
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'zchat-'));
+  try {
+    const c = start(m.url, d);
+    await until(() => c.err().includes('> '));
+    c.input.write('first\n');
+    await until(() => c.err().includes('1 calls'));
+    c.input.write('/model other-model\n');
+    await until(() => c.err().includes('now using'));
+    c.input.write('second\n');
+    await until(() => m.bodies.length === 2 && c.err().split('1 calls').length === 3);
+    assert.equal(m.bodies[0]!.model, 'm');
+    assert.equal(m.bodies[1]!.model, 'other-model');
+    assert.match(seen(m.bodies[1]!), /first/);
+    c.input.write('/provider nope\n');
+    await until(() => c.err().includes('not switched'));
+    c.input.write('/price 1,2\n');
+    await until(() => c.err().includes('price set'));
+    c.input.write('/exit\n');
+    assert.equal(await c.done, 0);
+  } finally {
+    m.close();
+  }
 });

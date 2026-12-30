@@ -37,16 +37,16 @@ zrun code "fix the failing parser test" --model <model> --check "npm test"
 
 ## Providers and keys
 
-Keys come from the environment only: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` (or `GOOGLE_API_KEY`), or `ZRUN_API_KEY` for any endpoint. `--provider gemini` uses Google's OpenAI-compatible endpoint. `--provider openai` with `--base-url` works with OpenRouter, Gemini's compatible endpoint, and local servers such as Ollama or vLLM. There is no subscription login in `zrun code`.
+Keys come from the environment only: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` (or `GOOGLE_API_KEY`), `OPENROUTER_API_KEY`, or `ZRUN_API_KEY` for any endpoint. `--provider gemini` uses Google's OpenAI-compatible endpoint. `--provider openrouter` and `--provider ollama` use those services' OpenAI-compatible endpoints; `--provider openai` with `--base-url` works with other compatible servers such as vLLM. The default is anthropic if its key is set, else gemini if its key is set, else openrouter if only its key is set, else openai. There is no subscription login in `zrun code`.
 
 ## Options
 
 | Option | Meaning |
 | --- | --- |
-| `--provider` | `anthropic`, `openai` or `gemini` (default: anthropic if its key is set, else gemini if its key is set) |
 | `--model` | model id (or set `ZRUN_CODE_MODEL`) |
 | `--base-url` | OpenAI-compatible endpoint |
 | `--check` | contract command, exit 0 = passed |
+| `--provider` | `anthropic`, `openai`, `gemini`, `openrouter` (key in `OPENROUTER_API_KEY`; models are named like `anthropic/claude-sonnet-4`) or `ollama` (local, no key); `--base-url` points the OpenAI-compatible ones elsewhere. In chat, `/model` and `/provider` switch mid-conversation |
 | `--chat` | keep going after the first answer: a `>` prompt for the next message, no task needed. Lines typed while the agent works are added at its next step; `/stop` or Ctrl-C stops the turn (Ctrl-C at the prompt exits); permission questions are answered at the prompt; `/new`, `/cost`, `/log`, `/help`, `/exit`. With `--resume` the old conversation is the start. Not with `--json` |
 | `--diagnose <cmd\|auto\|off>` | after each file change, run a fast check and show the model only the problems that are new since the run started. `auto` (the default) picks `tsc --noEmit` (needs a local `node_modules/.bin/tsc`), `cargo check` or `go build ./...`. A check slower than 30 s switches itself off for the run |
 | `--verify` | before finishing, the model re-checks the task from the outside (one extra round of calls) |
