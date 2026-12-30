@@ -4,7 +4,7 @@ description: How zrun differs from pi, oh-my-pi, workspace managers and the agen
 ---
 # Why zrun
 
-zrun is not another coding agent and not another pane manager. It is the layer around the agents you already use (Claude Code, Codex) that makes their work checked, coordinated and safe to land. Most tools people compare it with sit in a different layer, so the honest answer to "why zrun instead of X" is usually "they do different jobs, and you may want both".
+zrun is not another pane manager. Its main job is the layer around the agents you already use (Claude Code, Codex): making their work checked, coordinated and safe to land. Since 0.4 it also ships an agent loop of its own, `zrun code`, built on the same ideas. Most tools people compare it with sit in one layer, so the honest answer to "why zrun instead of X" is usually "they do different jobs, and you may want both".
 
 ## Three layers
 
@@ -14,7 +14,7 @@ zrun is not another coding agent and not another pane manager. It is the layer a
 | Workspace and UI | Runs several agents side by side: worktrees, panes, diffs, PRs | Conductor, Claude Squad, Vibe Kanban, T3 Code, herdr |
 | Outer harness | Wraps the agents you already run: gates, coordination, handoff, receipts | zrun |
 
-zrun lives in the third layer. It does not replace the first two. It runs Claude Code or Codex as they are, in the terminal UI you already know, and adds what neither the loop nor the pane manager enforces.
+zrun lives mainly in the third layer. It runs Claude Code or Codex as they are, in the terminal UI you already know, and adds what neither the loop nor the pane manager enforces. `zrun code` is a loop of its own for when you want that discipline built in; it is young, and you do not need it to use the rest.
 
 ## What zrun adds
 
@@ -30,9 +30,9 @@ zrun lives in the third layer. It does not replace the first two. It runs Claude
 
 pi is a minimal terminal agent: four tools (read, write, edit, bash), a very short system prompt, extensions in TypeScript, MIT licensed. omp (oh-my-pi) is a fork that goes the other way and builds IDE features into the agent: hash-anchored edits, LSP, a debugger, subagents.
 
-They are agent loops. They decide how a model reads and edits code. They deliberately leave "is the result good" and "do two agents collide" to you. zrun answers those, and it does not care which loop produced the change. Today zrun wraps Claude Code and Codex; wrapping pi or omp is on the [roadmap](/docs/roadmap) once their extension hooks are checked.
+They are agent loops. They decide how a model reads and edits code, and they deliberately leave "is the result good" and "do two agents collide" to you. `zrun code` is also a loop, so here zrun does compete, on a different bet: the loop ends when a check you name passes or a budget stops it, it asks before risky actions, runs commands in a sandbox, keeps to a scope you give it, and can hand parts of a task to sub-agents that work in worktrees of their own and merge back when the check passes. pi and omp are further ahead on lean design, editing ergonomics (omp), language-server support and community. `zrun code` has not been measured against a public benchmark and has seen little live-model use; treat it as early. Wrapping pi or omp under the zrun pipeline is on the [roadmap](/docs/roadmap) once their extension hooks are checked.
 
-Pick pi or omp if your main need is a lean, hackable agent loop or a model-agnostic terminal agent. Pick zrun if your main need is that several agents' work is verified and lands cleanly. They are not exclusive.
+Pick pi or omp if your main need is a lean, hackable agent loop. Pick zrun if your main need is that several agents' work is verified and lands cleanly, whichever loop produced it. They are not exclusive.
 
 ## Versus Conductor, Claude Squad, Vibe Kanban and similar
 
@@ -42,18 +42,18 @@ Pick one of those if you want a polished visual workspace for parallel agents (s
 
 ## Versus the agents' own features
 
-Claude Code has worktrees, subagents and agent teams. Those are within one vendor's agent. zrun is neutral across Claude Code and Codex, and its review and test helpers are separate sessions, so the model that wrote the change does not grade itself.
+Claude Code has worktrees, subagents and agent teams (experimental). Those are within one vendor's agent, and its documentation tells you to split files between teammates yourself. zrun is neutral across Claude Code and Codex, and its review and test helpers are separate sessions, so the model that wrote the change does not grade itself.
 
 ## Where zrun is not the right choice
 
 - You want one agent, one task, no process. A plain agent is lighter.
 - You want a graphical workspace more than enforcement.
 - You need a sandbox. Worktrees and the command guard are not isolation; see [Sandbox and containers](/docs/sandbox).
-- You want a new agent loop or a custom editing tool. That is pi or omp territory.
+- You want a hackable, minimal agent loop or a custom editing tool today. That is pi or omp territory; `zrun code` is not there yet.
 - Extra helper sessions cost tokens. On small tasks the pipeline can cost more than it saves; the autonomy levels let you turn it down.
 
 ## Where this is going
 
-The agent loop stays yours to choose. We plan to make it cheaper to run helpers (headless reviewers and testers), to talk to agents over their own protocols rather than only terminal hooks, and later to offer an optional zrun-owned loop for cheap helper models. See the [roadmap](/docs/roadmap).
+The aim is a harness you can leave running because it is governed: every run ends against a check you wrote, within a budget and a scope, and several agents share one project without stepping on each other. The agents you already use stay supported; `zrun code` grows beside them. Next are measured results (repeated runs, paired comparisons), a chat mode, more providers and models, and editor support. See the [roadmap](/docs/roadmap).
 
 zrun is pre-1.0. Comparisons here reflect public descriptions of other projects at the time of writing; check their own docs for current details.
